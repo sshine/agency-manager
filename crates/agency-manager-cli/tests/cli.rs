@@ -746,7 +746,7 @@ fn the_tui_uses_the_environment_paths_and_installs_one_asset() {
         fixture.new_asset("skill", name);
     }
 
-    // No manage-skills entry yet, so the dashboard asks its setup question.
+    // No manage-agency entry yet, so the dashboard asks its setup question.
     // Declining writes the answer below AGENCY_MANAGER_STATE_DIR, proving the
     // state path is redirected too.
     if !fixture.tui(b"nq") {
@@ -757,7 +757,7 @@ fn the_tui_uses_the_environment_paths_and_installs_one_asset() {
     assert!(!fixture.home.join(".agents").exists());
 
     // Answering the question removes it from later sessions.
-    fixture.new_asset("skill", "manage-skills");
+    fixture.new_asset("skill", "manage-agency");
     fixture
         .command()
         .args(["uninstall", "alpha"])

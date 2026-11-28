@@ -82,8 +82,8 @@ pub fn init(ctx: &Context, no_git: bool) -> Result<InitReport> {
 
 /// The agency-manager repository and the skill it ships for agents.
 pub const SELF_REPO: &str = "sshine/agency-manager";
-pub const SELF_SKILL_PATH: &str = "skills/manage-skills";
-pub const SELF_SKILL_NAME: &str = "manage-skills";
+pub const SELF_SKILL_PATH: &str = "skills/manage-agency";
+pub const SELF_SKILL_NAME: &str = "manage-agency";
 
 #[derive(Debug, Clone, Default)]
 pub struct AddOptions {
@@ -461,7 +461,7 @@ pub fn add(ctx: &Context, opts: AddOptions, registry: &mut Registry) -> Result<R
     ))
 }
 
-/// Vendor agency-manager's own `manage-skills` skill.
+/// Vendor agency-manager's own `manage-agency` skill.
 ///
 /// The first-run prompt is safe to repeat: an existing entry is reported
 /// without touching the network or replacing the user's copy.

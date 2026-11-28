@@ -37,9 +37,9 @@ impl WizardPrompt {
 
 /// Every optional setup question, in the order they should be offered.
 pub const PROMPTS: &[WizardPrompt] = &[WizardPrompt {
-    id: "manage-skills",
+    id: "manage-agency",
     version: 1,
-    question: "Install the agency-manager skill (manage-skills) now?",
+    question: "Install the agency-manager skill (manage-agency) now?",
     action: WizardAction::ManageSkills,
 }];
 

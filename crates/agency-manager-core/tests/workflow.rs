@@ -758,7 +758,7 @@ fn an_unreachable_repository_stays_as_a_faulty_entry() {
 }
 
 #[test]
-fn the_repository_ships_the_manage_skills_skill() {
+fn the_repository_ships_the_manage_agency_skill() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../skills")
         .join(ops::SELF_SKILL_NAME)
@@ -766,7 +766,7 @@ fn the_repository_ships_the_manage_skills_skill() {
     let content = std::fs::read_to_string(&path).expect("skill file");
     let meta = agency_manager_core::skill::parse_meta(&content).expect("frontmatter");
     assert_eq!(meta.name.as_deref(), Some(ops::SELF_SKILL_NAME));
-    assert_eq!(ops::SELF_SKILL_PATH, "skills/manage-skills");
+    assert_eq!(ops::SELF_SKILL_PATH, "skills/manage-agency");
     assert!(meta.description.is_some());
     assert!(content.contains("agency-manager"));
 }

@@ -273,7 +273,7 @@ place. Upstream checks also run in the background, and the detail pane reads the
 selected asset's metadata, origin, pin, link state and behind counts.
 
 On first run, initializing the managed directory also offers to vendor
-agency-manager's own `manage-skills` skill from `sshine/agency-manager`. That
+agency-manager's own `manage-agency` skill from `sshine/agency-manager`. That
 skill teaches agents to create new skills, agents and plugins in the managed
 repository, to look for existing assets there first, and to install discovered
 assets with `agency-manager add` instead of copying them into a harness

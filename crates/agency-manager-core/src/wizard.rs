@@ -215,7 +215,7 @@ mod tests {
 
     fn prompt(version: u32) -> Prompt {
         Prompt {
-            id: "manage-skills",
+            id: "manage-agency",
             version,
         }
     }
