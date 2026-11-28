@@ -1,16 +1,16 @@
 [workspace]
 resolver = "2"
 members = [
-  "crates/skillmgr-core",
-  "crates/skillmgr-cli",
-  "crates/skillmgr-tui",
+  "crates/agency-manager-core",
+  "crates/agency-manager-cli",
+  "crates/agency-manager-tui",
 ]
 
 [workspace.package]
-version = "0.3.3"
+version = "0.4.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/sshine/skillmgr"
+repository = "https://github.com/sshine/agency-manager"
 rust-version = "1.85"
 
 [workspace.lints.rust]
@@ -20,8 +20,8 @@ unused_must_use = "deny"
 unwrap_used = "deny"
 
 [workspace.dependencies]
-skillmgr-core = { version = "0.3.3", path = "crates/skillmgr-core" }
-skillmgr-tui = { version = "0.3.3", path = "crates/skillmgr-tui" }
+agency-manager-core = { version = "0.4.0", path = "crates/agency-manager-core" }
+agency-manager-tui = { version = "0.4.0", path = "crates/agency-manager-tui" }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -32,7 +32,6 @@ tempfile = "3"
 tar = "0.4"
 walkdir = "2"
 sha2 = "0.10"
-rayon = "1"
 url = "2"
 
 clap = { version = "4", features = ["derive"] }
@@ -40,9 +39,6 @@ clap_complete = "4.5"
 
 promptui-core = { git = "https://github.com/sshine/promptui", rev = "90781cdd104e66a543af43ce1af897e9038886b3" }
 ratatui = "0.29"
-crossterm = "0.28"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
-futures = "0.3"
 unicode-width = "0.2"
 
 assert_cmd = "2"

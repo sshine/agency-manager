@@ -1,4 +1,4 @@
-# Prebuilt release binaries, for consumers who want skillmgr without a Rust toolchain
+# Prebuilt release binaries, for consumers who want agency-manager without a Rust toolchain
 # entering their build closure.
 #
 # The pinned version deliberately trails Cargo.toml: it names the last tag whose
@@ -35,19 +35,19 @@
       tag = "v${release.version}";
 
       tarball = pkgs.fetchurl {
-        url = "https://github.com/sshine/skillmgr/releases/download/${tag}/skillmgr-${tag}-${triple.${system}}.tar.gz";
+        url = "https://github.com/sshine/agency-manager/releases/download/${tag}/agency-manager-${tag}-${triple.${system}}.tar.gz";
         hash = release.hashes.${system};
       };
     in
     lib.optionalAttrs (release.hashes ? ${system}) {
-      packages.skillmgr-bin =
-        pkgs.runCommand "skillmgr-bin-${release.version}"
+      packages.agency-manager-bin =
+        pkgs.runCommand "agency-manager-bin-${release.version}"
           {
             nativeBuildInputs = [ pkgs.makeWrapper ];
 
             meta = {
-              description = "Manage vendored and authored agent skills (prebuilt)";
-              mainProgram = "skillmgr";
+              description = "Manage agent skills, agents and OpenCode plugins (prebuilt)";
+              mainProgram = "agency-manager";
               license = with lib.licenses; [
                 mit
                 asl20
@@ -58,9 +58,9 @@
           }
           ''
             tar -xzf ${tarball}
-            install -Dm755 skillmgr $out/bin/skillmgr
+            install -Dm755 agency-manager $out/bin/agency-manager
 
-            wrapProgram $out/bin/skillmgr \
+            wrapProgram $out/bin/agency-manager \
               --prefix PATH : ${lib.makeBinPath [ pkgs.git ]}
           '';
     };

@@ -12,10 +12,10 @@
 }:
 let
   workspace = lib.importTOML ../Cargo.toml;
-  crate = lib.importTOML ../crates/skillmgr-cli/Cargo.toml;
+  crate = lib.importTOML ../crates/agency-manager-cli/Cargo.toml;
 in
 rustPlatform.buildRustPackage {
-  pname = "skillmgr";
+  pname = "agency-manager";
   version = workspace.workspace.package.version;
 
   # Naming the inputs explicitly keeps target/ and .direnv/ out of the store, and
@@ -48,16 +48,16 @@ rustPlatform.buildRustPackage {
     git
   ];
 
-  # skillmgr drives git for every origin fetch; a bare `git` on the user's PATH is
-  # not something a Nix-installed binary may assume exists.
+  # agency-manager drives git for every origin fetch; a bare `git` on the user's PATH
+  # is not something a Nix-installed binary may assume exists.
   postInstall = ''
-    wrapProgram $out/bin/skillmgr \
+    wrapProgram $out/bin/agency-manager \
       --prefix PATH : ${lib.makeBinPath [ git ]}
   '';
 
   meta = {
     inherit (crate.package) description;
-    mainProgram = "skillmgr";
+    mainProgram = "agency-manager";
     license = with lib.licenses; [
       mit
       asl20

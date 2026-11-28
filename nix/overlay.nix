@@ -1,6 +1,6 @@
 { ... }:
 {
   flake.overlays.default = final: _prev: {
-    skillmgr = final.callPackage ./_package.nix { };
+    agency-manager = final.callPackage ./_package.nix { };
   };
 }

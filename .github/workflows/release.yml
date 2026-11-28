@@ -50,9 +50,9 @@ jobs:
       # host-native build that might differ.
       - name: Smoke-test the x86_64 binary
         run: |
-          tar -xzf "dist/skillmgr-${GITHUB_REF_NAME}-x86_64-unknown-linux-musl.tar.gz" -C /tmp
-          /tmp/skillmgr --version
-          /tmp/skillmgr --help
+          tar -xzf "dist/agency-manager-${GITHUB_REF_NAME}-x86_64-unknown-linux-musl.tar.gz" -C /tmp
+          /tmp/agency-manager --version
+          /tmp/agency-manager --help
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4, 2026-11-05

@@ -2,7 +2,12 @@
 {
   imports = [ inputs.devshell.flakeModule ];
   perSystem =
-    { config, pkgs, ... }:
+    {
+      config,
+      pkgs,
+      lib,
+      ...
+    }:
     let
       rust-toolchain = pkgs.rust-bin.fromRustupToolchainFile ../rust-toolchain.toml;
     in
@@ -18,6 +23,7 @@
           pkgs.diffutils
           pkgs.git
           pkgs.gnutar
+          pkgs.libiconv
           pkgs.jq
           pkgs.just
           pkgs.stdenv.cc
@@ -27,6 +33,14 @@
           {
             name = "RUST_BACKTRACE";
             value = "1";
+          }
+        ]
+        # libyaml links libiconv explicitly. Nix's Darwin clang does not
+        # search the SDK for it, so point rustc at nixpkgs' copy.
+        ++ lib.optionals pkgs.stdenv.hostPlatform.isDarwin [
+          {
+            name = "RUSTFLAGS";
+            value = "-L native=${pkgs.libiconv}/lib";
           }
         ];
 

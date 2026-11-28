@@ -1,5 +1,5 @@
 {
-  description = "Manage vendored and authored agent skills";
+  description = "Manage agent skills, agents and OpenCode plugins";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";

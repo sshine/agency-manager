@@ -13,7 +13,7 @@
     let
       treefmt = lib.getExe config.treefmt.build.wrapper;
 
-      readme = "${lib.getExe' pkgs.cargo-readme "cargo-readme"} readme --project-root crates/skillmgr-cli --input crates/skillmgr-cli/src/main.rs --template README.tpl";
+      readme = "${lib.getExe' pkgs.cargo-readme "cargo-readme"} readme --project-root crates/agency-manager-cli --input crates/agency-manager-cli/src/main.rs --template README.tpl";
     in
     {
       hk-nix.settings.hooks = {
