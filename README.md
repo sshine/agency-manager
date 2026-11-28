@@ -1,65 +1,75 @@
-# skillmgr
+# agency-manager
 
-Manage agent skills from a declarative `skills.toml` registry. Vendored skills are
-copied from upstream git repositories at a pinned commit; authored skills live in the
-same managed directory; both are symlinked into `~/.agents/skills/`.
+Manage agent skills, agents and OpenCode plugins from a declarative
+`agency.toml` registry. Vendored assets are copied from upstream git
+repositories at a pinned commit; authored assets live in the same managed
+directory; everything is symlinked into the linkfarm its kind expects.
 
-The point is to stop copying skills by hand. `skillmgr` records where each vendored
-skill came from, keeps the copy reviewable in git, and reports how far behind upstream
-both the repository and the skill's own directory are.
+The point is to stop copying skills, agents and plugins by hand.
+`agency-manager` records where each vendored asset came from, keeps the copy
+reviewable in git, and reports how far behind upstream both the repository and
+the asset's own path are.
 
 ```
-~/.agents/
-├── managed-skills/
-│   ├── skills.toml
-│   └── skills/
-│       ├── vendored/<name>/    # pinned upstream copies
-│       └── authored/<name>/    # written here
-└── skills/<name> -> ../managed-skills/skills/<source>/<name>
+~/.config/agency-manager/
+├── agency.toml
+├── skills/
+│   ├── vendored/<id>/    # pinned upstream copies
+│   └── authored/<id>/    # written here
+├── agents/
+│   ├── vendored/<id>.md
+│   └── authored/<id>.md
+└── plugins/
+    ├── vendored/<id>/
+    └── authored/<id>/
+
+~/.agents/skills/<id>                       -> skills/<source>/<id>
+$XDG_CONFIG_HOME/opencode/agents/<id>.md    -> agents/<source>/<id>.md
+$XDG_CONFIG_HOME/opencode/plugins/<id>      -> plugins/<source>/<id>
 ```
 
-Run `skillmgr` with no arguments for a promptui dashboard. The same operations are
-available as subcommands.
+Run `agency-manager` with no arguments for a promptui dashboard. The same
+operations are available as subcommands.
 
 ## Installation
 
 ```
-nix run github:sshine/skillmgr
-nix profile install github:sshine/skillmgr
-cargo install --path crates/skillmgr-cli
+nix run github:sshine/agency-manager
+nix profile install github:sshine/agency-manager
+cargo install --path crates/agency-manager-cli
 ```
 
 You can download prebuilt [static binaries for x86_64 and aarch64 Linux][releases].
 
-`git` must be on `PATH`; skillmgr drives it to fetch origins and walk history. The Nix
-package wraps the binary so this is already taken care of.
+`git` must be on `PATH`; agency-manager drives it to fetch origins and walk
+history. The Nix package wraps the binary so this is already taken care of.
 
 ### NixOS / Nix system-manager
 
-The flake exports an overlay, so a NixOS configuration can take skillmgr as an
-ordinary attribute of `pkgs`:
+The flake exports an overlay, so a NixOS configuration can take agency-manager
+as an ordinary attribute of `pkgs`:
 
 ```nix
 {
   inputs = {
     nixpkgs.url = "https://nixos.org/channels/nixpkgs-unstable/nixexprs.tar.xz";
 
-    skillmgr = {
-      url = "github:sshine/skillmgr";
+    agency-manager = {
+      url = "github:sshine/agency-manager";
       inputs.nixpkgs.follows = "nixpkgs";
     };
   };
 
   outputs =
-    { nixpkgs, skillmgr, ... }:
+    { nixpkgs, agency-manager, ... }:
     {
       nixosConfigurations.example = nixpkgs.lib.nixosSystem {
         modules = [
           (
             { pkgs, ... }:
             {
-              nixpkgs.overlays = [ skillmgr.overlays.default ];
-              environment.systemPackages = [ pkgs.skillmgr ];
+              nixpkgs.overlays = [ agency-manager.overlays.default ];
+              environment.systemPackages = [ pkgs.agency-manager ];
             }
           )
         ];
@@ -69,12 +79,12 @@ ordinary attribute of `pkgs`:
 ```
 
 For a prebuilt binary instead of a source build, use
-`(skillmgr.packages.${system}).skillmgr-bin`. The release is pinned in
-`nix/binary.nix`.
+`(agency-manager.packages.${system}).agency-manager-bin`. The release is pinned
+in `nix/binary.nix`.
 
 The flake works with [system-manager] too. The example below shows both how to
-install skillmgr with system-manager and how to use the prebuilt `skillmgr-bin`
-package, so no Rust toolchain enters the build closure:
+install agency-manager with system-manager and how to use the prebuilt
+`agency-manager-bin` package, so no Rust toolchain enters the build closure:
 
 ```nix
 {
@@ -86,8 +96,8 @@ package, so no Rust toolchain enters the build closure:
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
-    skillmgr = {
-      url = "github:sshine/skillmgr";
+    agency-manager = {
+      url = "github:sshine/agency-manager";
       inputs.nixpkgs.follows = "nixpkgs";
     };
   };
@@ -96,7 +106,7 @@ package, so no Rust toolchain enters the build closure:
     {
       nixpkgs,
       system-manager,
-      skillmgr,
+      agency-manager,
       ...
     }:
     {
@@ -107,7 +117,7 @@ package, so no Rust toolchain enters the build closure:
             {
               nixpkgs.hostPlatform = "x86_64-linux";
               environment.systemPackages = [
-                skillmgr.packages.${pkgs.stdenv.hostPlatform.system}.skillmgr-bin
+                agency-manager.packages.${pkgs.stdenv.hostPlatform.system}.agency-manager-bin
               ];
             }
           )
@@ -120,43 +130,47 @@ package, so no Rust toolchain enters the build closure:
 ## Quick start
 
 ```console
-$ skillmgr init
-$ skillmgr add sshine/skills agentic-playwright-nix
-$ skillmgr add git@github.com:sshine/skills.git --link   # a whole collection
-$ skillmgr status
-NAME                     ORIGIN    LINK    REV      BEHIND  PATH
-agentic-playwright-nix   vendored  linked  84a1a07  12/3    sshine/skills:agentic-playwright-nix
+$ agency-manager init
+$ agency-manager add sshine/skills agentic-playwright-nix
+$ agency-manager add git@github.com:sshine/skills.git --link   # a whole collection
+$ agency-manager status
+KIND   NAME                     ORIGIN    LINK    REV      BEHIND  PATH
+skill  agentic-playwright-nix   vendored  linked  84a1a07  12/3    sshine/skills:agentic-playwright-nix
 
-$ skillmgr new my-skill --description "What this skill does and when to use it"
-$ skillmgr update
+$ agency-manager new my-skill --description "What this skill does and when to use it"
+$ agency-manager new turn-timer --kind plugin --description "A live turn timer"
+$ agency-manager update
 ```
 
-Adding vendors skills without linking them. Pass `--link` to link the new skills
-immediately, or run `skillmgr install` later. This keeps a whole upstream
-collection out of the active directory until you choose what to use.
+Adding vendors assets without linking them. Pass `--link` to link the new
+assets immediately, or run `agency-manager install` later. This keeps a whole
+upstream collection out of the active linkfarms until you choose what to use.
 
-`BEHIND` is `repo/path`: commits on the tracked branch since the pin, and how many of
-those touch the skill's directory. `skillmgr update` moves the pin to the branch head;
-`skillmgr sync` re-vendors at the existing pin. `sync --check` and `list --outdated`
-exit non-zero, so they work in CI.
+Discovery and operations cover all three kinds by default. `--kind skill|agent|plugin` narrows them and may be repeated or comma-separated.
 
-`skillmgr upstreams` groups the registry by source repository:
+`BEHIND` is `repo/path`: commits on the tracked branch since the pin, and how
+many of those touch the asset's path. `agency-manager update` moves the pin to
+the branch head; `agency-manager sync` re-vendors at the existing pin.
+`sync --check` and `list --outdated` exit non-zero, so they work in CI.
+
+`agency-manager upstreams` groups the registry by source repository:
 
 ```console
-$ skillmgr upstreams
-REPO                                    SKILLS  LINKED
+$ agency-manager upstreams
+REPO                                    ASSETS  LINKED
 git@github.com:anthropics/skills.git    16      2
 git@github.com:sshine/skills.git        7       1
 ```
 
-`skillmgr upstreams unlink <repo>` removes the links for every skill from that
-repository in one step, while keeping the vendored files and registry entries.
-A shorthand such as `sshine/skills` matches the recorded SSH URL.
+`agency-manager upstreams unlink <repo>` removes the links for every asset from
+that repository in one step, across all three kinds, while keeping the vendored
+files and registry entries. A shorthand such as `sshine/skills` matches the
+recorded SSH URL.
 
 ## Registry
 
 ```toml
-schema = 1
+schema = 2
 
 [skills.agentic-playwright-nix]
 source = "vendored"
@@ -167,16 +181,37 @@ rev = "84a1a07..."
 
 [skills.blog-post]
 source = "authored"
+
+[agents.think]
+source = "authored"
+
+[plugins.turn-timer]
+source = "authored"
 ```
 
-`source` names the directory below `skills/`. An entry with `repo`, `path`, `branch`
-and `rev` is vendored; an entry with only `source` is authored. Vendored copies are
-committed to the managed git repository; the origin cache is disposable.
+The section key is the id. `source` names the directory below the kind. An
+entry with `repo`, `path`, `branch` and `rev` is vendored; an entry with only
+`source` is authored. Vendored copies are committed to the managed git
+repository; the origin cache is disposable.
 
-A repository that contains `SKILL.md` files anywhere is a skills collection. Adding
-one discovers and vendors every skill in it. A repository that cannot be reached, or
-that contains no `SKILL.md` files, is kept as a repository declaration instead of
-being rejected:
+When a same-kind collision forced a prefixed id, the original logical name is
+stored beside the section key:
+
+```toml
+[plugins.mped-skills-justfile-hygiene]
+source = "vendored"
+name = "justfile-hygiene"
+repo = "eisbaw/mped-skills"
+path = "skills/justfile-hygiene"
+branch = "main"
+rev = "7338808..."
+```
+
+A repository that contains assets is discovered in every selected kind: skills
+are directories with `SKILL.md`, agents are `*.md` files below `agents/`, and
+plugins are immediate subdirectories of `plugins/` with a `package.json`. A
+repository that cannot be reached, or that contains nothing, is kept as a
+repository declaration instead of being rejected:
 
 ```toml
 [skills.sshine-skills]
@@ -184,17 +219,22 @@ source = "vendored"
 kind = "repository"
 repo = "git@github.com:sshine/skills.git"
 path = "."
-status = "no SKILL.md files found"
+status = "no skills found"
 ```
 
 Repository declarations show up as `repo` or `faulty`, never block operations on
-healthy skills, and can be retried with `sync` or by adding the repository again.
+healthy assets, and can be retried with `sync` or by adding the repository
+again.
+
+A name may repeat across kinds, because the linkfarms are separate. The CLI
+resolves an exact id first, then a unique logical name; anything else fails with
+the `kind/id` candidates and asks for `--kind`.
 
 ## Origin cache
 
 Upstream repositories are bare mirrors under
-`$XDG_CACHE_HOME/skillmgr/origins/`, named by transport, host, transport user,
-namespace and repository:
+`$XDG_CACHE_HOME/agency-manager/origins/`, named by transport, host, transport
+user, namespace and repository:
 
 ```
 git+https/github.com/anonymous/sshine/skills.git
@@ -202,101 +242,123 @@ git+ssh/github.com/git/sshine/skills.git
 git+file/localhost/anonymous/home/sshine/repos/foo.git
 ```
 
-Every component is percent-encoded, so the path is reversible and unambiguous. The
-cache is safe to delete; it is never the source of truth.
+Every component is percent-encoded, so the path is reversible and unambiguous.
+The cache is safe to delete; it is never the source of truth.
 
 ## TUI
 
-The dashboard has one table, a detail pane, and every shortcut visible in the keybar:
+The dashboard has one table, a detail pane, and every shortcut visible in the
+keybar:
 
 ```
 a add   n new   u update (U all)   s sync (S all)   i install (I all)
-x uninstall   o adopt   d remove   e edit   r refresh   / filter   v upstreams   ? help   q quit
+x uninstall   o adopt   d remove   e edit   f kind   / filter   v upstreams   ? help   q quit
 ```
 
-Destructive actions ask for confirmation. Adding a repository returns immediately:
-the fetch runs in the background with a network meter, and a failure stays in the list
-as a `faulty` entry rather than closing the dialog with an error. The add form's link
-toggle starts off, so a new repository is vendored without flooding the active
-directory; turn it on with Space to link the new skills.
+The table has a KIND column. Press `f` to cycle the kind filter through skill,
+agent, plugin and back to all. `U`, `S`, and `I` operate on the current kind
+scope. Destructive actions ask for confirmation.
 
-Press `v` for the upstream overview. It lists every source repository with its skill
-and link counts. Pressing Enter unlinks every skill from the selected upstream, while
-leaving its vendored files and registry entries in place. Upstream checks also run in
-the background, and the detail pane reads the selected skill's `SKILL.md`, origin,
-pin, link state and behind counts.
+Adding a repository returns immediately: the fetch runs in the background with a
+network meter, and a failure stays in the list as a `faulty` entry rather than
+closing the dialog with an error. The add form's link toggle starts off, so a
+new repository is vendored without flooding the linkfarms; turn it on with
+Space to link the new assets. The form also accepts a kind filter and an `as`
+id for a single discovered asset.
 
-On first run, initializing the managed directory also offers to vendor skillmgr's
-own `manage-skills` skill from `sshine/skillmgr`. That skill teaches agents to
-create new skills in the managed repository, to look for existing skills there
-first, and to install discovered skills with `skillmgr add` instead of copying
-them into a harness directory.
+Press `v` for the upstream overview. It lists every source repository with its
+asset and link counts across kinds. Pressing Enter unlinks every asset from the
+selected upstream, while leaving its vendored files and registry entries in
+place. Upstream checks also run in the background, and the detail pane reads the
+selected asset's metadata, origin, pin, link state and behind counts.
+
+On first run, initializing the managed directory also offers to vendor
+agency-manager's own `manage-skills` skill from `sshine/agency-manager`. That
+skill teaches agents to create new skills, agents and plugins in the managed
+repository, to look for existing assets there first, and to install discovered
+assets with `agency-manager add` instead of copying them into a harness
+directory.
 
 Optional setup questions are asked once. Answers live in
-`$XDG_STATE_HOME/skillmgr/state.toml` by default
-(`~/.local/state/skillmgr/state.toml`), keyed by managed root. A question is
-asked again only when it is new or its version changes. Use `--state-dir` to
+`$XDG_STATE_HOME/agency-manager/state.toml` by default
+(`~/.local/state/agency-manager/state.toml`), keyed by managed root. A question
+is asked again only when it is new or its version changes. Use `--state-dir` to
 put this file elsewhere.
 
 ## CLI
 
-## skillmgr
+## agency-manager
 
-Manage agent skills as a mixture of vendored upstream copies and skills authored
-in the managed directory.
+Manage agent skills, agents and OpenCode plugins as a mixture of vendored
+upstream copies and assets authored in the managed directory.
 
-`skillmgr` keeps a managed home at `~/.agents/managed-skills/` with a
-`skills.toml` registry and two conventional source directories:
+`agency-manager` keeps a managed home at `~/.config/agency-manager/` with an
+`agency.toml` registry and one directory per kind:
 
 ```
-skills/vendored/<name>/   copies pinned to an upstream git commit
-skills/authored/<name>/   skills written here
+skills/<source>/<id>/       SKILL.md and sibling files
+agents/<source>/<id>.md     one Markdown agent per file
+plugins/<source>/<id>/      a TUI plugin with its own package.json
 ```
 
-Active skills are symlinked into `~/.agents/skills/`. Vendored skills can be
-synced at their pinned revision or updated to the upstream branch head, with a
-heuristic that reports both how many commits the repository is ahead and how
-many of those commits touch the skill's directory.
+`vendored` and `authored` are conventions for `<source>`, not hardcoded
+behaviour. Assets are symlinked into three linkfarms:
+
+```
+skills  -> ~/.agents/skills/<id>
+agents  -> $XDG_CONFIG_HOME/opencode/agents/<id>.md
+plugins -> $XDG_CONFIG_HOME/opencode/plugins/<id>
+```
+
+Vendored assets can be synced at their pinned revision or updated to the
+upstream branch head, with a heuristic that reports both how many commits
+the repository is ahead and how many of those touch the asset's path.
 
 ### Usage
 
 ```
-$ skillmgr --help
-Manage agent skills as a mixture of vendored upstream copies and skills authored
-in the managed directory.
-
-Usage: skillmgr [OPTIONS] [COMMAND]
+$ agency-manager --help
+Manage agent skills, agents and OpenCode plugins
 
 Commands:
-  init        Create the managed directory and an empty skills.toml
-  add         Vendor a skill from a git repository
-  remove      Unregister skills, remove their links, and optionally delete files
-  sync        Re-vendor skills at their pinned revisions
+  init        Create the managed directory and an empty agency.toml
+  add         Vendor assets from a git repository
+  remove      Unregister assets, remove their links, and optionally delete files
+  sync        Re-vendor assets at their pinned revisions
   update      Move pins to the branch head and re-vendor
-  list        List registered and unregistered skills
-  status      List skills with upstream behind counts
-  install     Symlink registered skills into the active directory
-  uninstall   Remove managed symlinks from the active directory
-  upstreams   View upstream repositories and unlink every skill from one
-  new         Scaffold an authored skill
-  register    Register an existing directory below skills/
-  adopt       Move an existing active skill directory into skills/authored/
-  edit        Open a skill's SKILL.md in $EDITOR
+  list        List registered and unregistered assets
+  status      List assets with upstream behind counts
+  install     Symlink registered assets into their linkfarms
+  uninstall   Remove managed symlinks from the linkfarms
+  upstreams   View upstream repositories and unlink every asset from one
+  new         Scaffold an authored skill, agent or plugin
+  register    Register an existing asset below a kind directory
+  adopt       Move an existing real asset into a kind's authored directory
+  edit        Open an asset's primary file in $EDITOR
   completion  Print a shell completion script
   tui         Open the interactive dashboard
 ```
 
-Run without a command in a terminal to open the dashboard. The TUI uses the same
-operations as the subcommands and keeps every shortcut visible in its keybar.
-Adding a repository vendors it without linking by default; pass `--link`, or
-turn on the link toggle in the add form, to symlink the new skills right away.
-The `upstreams` command and the dashboard's upstream overview group skills by
-their source repository, and can unlink every skill from one in a single step.
+Run without a command in a terminal to open the dashboard. The TUI uses the
+same operations as the subcommands and keeps every shortcut visible in its
+keybar. Adding a repository vendors it without linking by default; pass
+`--link`, or turn on the link toggle in the add form, to symlink the new
+assets right away. The `upstreams` command and the dashboard's upstream
+overview group assets by their source repository, across all three kinds,
+and can unlink every asset from one in a single step.
+
+`--kind skill|agent|plugin` restricts discovery, resolution and operations.
+It is repeatable and comma-separated. Without it, every kind participates.
+Cross-kind duplicates such as a skill and an agent both named `foo` keep
+plain ids because they live in different linkfarms. Same-kind duplicates
+get a prefixed id: `<repo-basename>-<name>` for vendored assets and
+`<source>-<name>` otherwise. Use `--as <id>` to choose the id of a single
+`add`ed asset.
 
 ### Registry
 
 ```toml
-schema = 1
+schema = 2
 
 [skills.agentic-playwright-nix]
 source = "vendored"
@@ -307,48 +369,69 @@ rev = "84a1a07..."
 
 [skills.blog-post]
 source = "authored"
+
+[agents.think]
+source = "authored"
+
+[plugins.turn-timer]
+source = "authored"
 ```
 
-`source` names the directory below `skills/`; `vendored` and `authored` are
-conventions, not hardcoded behaviour. An entry with `repo`, `path`, `branch` and
-`rev` is vendored. Anything else is authored.
+The section key is the id. `source` names the directory below the kind. An
+entry with `repo`, `path`, `branch` and `rev` is vendored; an entry with only
+`source` is authored. When the id was disambiguated, `name` stores the
+original logical name:
 
-A repository that contains `SKILL.md` files anywhere is a skills collection:
-adding it discovers and vendors every skill. An entry with `repo` and `path` but
-no complete pin is a repository declaration. It may be unreachable or contain no
-skills; either way it stays in the registry as a faulty entry that a later
-retry can resolve, and it never blocks operations on healthy skills.
+```toml
+[plugins.mped-skills-justfile-hygiene]
+source = "vendored"
+name = "justfile-hygiene"
+repo = "eisbaw/mped-skills"
+path = "skills/justfile-hygiene"
+branch = "main"
+rev = "7338808..."
+```
+
+A repository that contains assets is discovered in every selected kind:
+skills are directories with `SKILL.md`, agents are `*.md` files below
+`agents/`, and plugins are immediate subdirectories of `plugins/` with a
+`package.json`. An entry with `repo` and `path` but no complete pin is a
+repository declaration. It may be unreachable or contain nothing; it stays
+in the registry as a faulty entry that a later retry can resolve.
 
 ### Origin cache
 
 Upstream repositories are bare mirrors under
-`$XDG_CACHE_HOME/skillmgr/origins/`, named by transport, host, transport user,
-namespace and repository:
+`$XDG_CACHE_HOME/agency-manager/origins/`, named by transport, host,
+transport user, namespace and repository:
 
 ```
 git+https/github.com/anonymous/sshine/skills.git
 git+ssh/github.com/git/sshine/skills.git
 ```
 
-The cache is disposable. Vendored copies live in the managed directory and are
-the source of truth; deleting the cache never removes an installed skill.
+The cache is disposable. Vendored copies live in the managed directory and
+are the source of truth; deleting the cache never removes an installed
+asset.
 
 ### Installation
 
 ```
-nix run github:sshine/skillmgr
-nix profile install github:sshine/skillmgr
-cargo install --path crates/skillmgr-cli
+nix run github:sshine/agency-manager
+nix profile install github:sshine/agency-manager
+cargo install --path crates/agency-manager-cli
 ```
 
-The repository README covers NixOS and Nix system-manager installation, with an
-overlay and a flake example that uses the prebuilt `skillmgr-bin` package.
+The repository README covers NixOS and Nix system-manager installation, with
+an overlay and a flake example that uses the prebuilt
+`agency-manager-bin` package.
 
 Every default path can also be redirected from the environment:
-`SKILLMGR_ROOT`, `SKILLMGR_DEST`, `SKILLMGR_CACHE_DIR` and
-`SKILLMGR_STATE_DIR`. The matching command-line flags win over the
+`AGENCY_MANAGER_ROOT`, `AGENCY_MANAGER_DEST`, `AGENCY_MANAGER_AGENTS_DEST`,
+`AGENCY_MANAGER_PLUGINS_DEST`, `AGENCY_MANAGER_CACHE_DIR` and
+`AGENCY_MANAGER_STATE_DIR`. The matching command-line flags win over the
 environment. This keeps a test or a throwaway run away from the real
-`~/.agents/` directory.
+`~/.agents/` and `~/.config/opencode/` directories.
 
 `git` must be on `PATH`; the Nix package wraps the binary with it.
 
@@ -356,5 +439,5 @@ environment. This keeps a test or a throwaway run away from the real
 
 MIT OR Apache-2.0.
 
-[releases]: https://github.com/sshine/skillmgr/releases
+[releases]: https://github.com/sshine/agency-manager/releases
 [system-manager]: https://github.com/numtide/system-manager
