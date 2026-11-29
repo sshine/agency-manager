@@ -10,8 +10,9 @@ use agency_manager_core::ops::{self, Context};
 use agency_manager_core::paths::Paths;
 use agency_manager_core::registry::Entry;
 
-use agency_manager_tui::app::{App, Mode};
+use agency_manager_tui::app::{App, Mode, Tab};
 use agency_manager_tui::ui;
+use agency_manager_tui::viewer::Viewer;
 
 fn context(name: &str) -> (tempfile::TempDir, Context) {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -164,6 +165,7 @@ fn initializing_asks_whether_to_install_the_agency_manager_skill() {
     let prompt = &app.confirm.as_ref().expect("confirmation").prompt;
     assert!(prompt.contains("agency-manager skill"));
     assert!(prompt.contains(ops::SELF_SKILL_NAME));
+    assert!(prompt.contains("skills, agents and OpenCode plugins"));
 }
 
 #[test]
@@ -234,8 +236,10 @@ fn dashboard_renders_every_kind_and_shortcuts() {
     assert!(text.contains("skill"));
     assert!(text.contains("agent"));
     assert!(text.contains("plugin"));
-    assert!(text.contains("kind"));
     assert!(text.contains("upstreams"));
+    assert!(text.contains("All (0 vendored, 3 authored)"));
+    assert!(text.contains("Enter"));
+    assert!(text.contains("tabs"));
 }
 
 #[test]
@@ -515,6 +519,440 @@ fn the_upstream_overview_lists_repositories_and_unlinks_one_as_a_group() {
             .is_some(),
         "unlinking keeps the registry entries"
     );
+}
+
+#[test]
+fn tabs_show_registered_unregistered_and_repo_counts() {
+    let (dir, ctx) = context("tab-counts");
+    ops::init(&ctx, true).expect("init");
+    let mut registry = ctx.load().expect("registry");
+    ops::new_asset(
+        &ctx,
+        &mut registry,
+        Kind::Skill,
+        ops::SELF_SKILL_NAME,
+        "Mine.",
+        false,
+    )
+    .expect("self");
+    ops::new_asset(&ctx, &mut registry, Kind::Skill, "beta", "Beta.", false).expect("beta");
+    ops::new_asset(&ctx, &mut registry, Kind::Agent, "gamma", "Gamma.", false).expect("gamma");
+    ops::new_asset(&ctx, &mut registry, Kind::Plugin, "timer", "Timer.", false).expect("timer");
+    seed_vendored(
+        &ctx,
+        "git@github.com:sshine/skills.git",
+        &[(Kind::Skill, "alpha")],
+    );
+
+    // An asset on disk that the registry does not know about.
+    let orphan = ctx.paths.asset_path(Kind::Skill, "authored", "orphan");
+    std::fs::create_dir_all(&orphan).expect("orphan dir");
+    std::fs::write(orphan.join("SKILL.md"), "---\nname: orphan\n---\n").expect("orphan");
+
+    // A repository declaration is counted separately from vendored assets.
+    let mut registry = ctx.load().expect("registry");
+    let missing = format!("file://{}", dir.path().join("missing").display());
+    ops::declare_repo(
+        &ctx,
+        &ops::AddOptions {
+            repo: missing,
+            path: ".".to_string(),
+            kinds: vec![Kind::Skill],
+            as_id: None,
+            branch: None,
+            rev: None,
+            no_fetch: true,
+            no_install: true,
+        },
+        &mut registry,
+    )
+    .expect("declare");
+
+    let app = App::new(ctx);
+    let labels = app.tab_labels();
+    assert_eq!(
+        labels,
+        vec![
+            (
+                Tab::All,
+                "All (1 vendored, 4 authored, 1 unregistered, 1 repo)".to_string()
+            ),
+            (
+                Tab::Skills,
+                "Skills (1 vendored, 2 authored, 1 unregistered, 1 repo)".to_string()
+            ),
+            (Tab::Plugins, "Plugins (0 vendored, 1 authored)".to_string()),
+            (Tab::Agents, "Agents (0 vendored, 1 authored)".to_string()),
+        ]
+    );
+}
+
+#[test]
+fn the_active_tab_filters_rows_and_is_visible() {
+    let (_dir, ctx) = context("tab-filter");
+    ops::init(&ctx, true).expect("init");
+    let mut registry = ctx.load().expect("registry");
+    ops::new_asset(
+        &ctx,
+        &mut registry,
+        Kind::Skill,
+        ops::SELF_SKILL_NAME,
+        "Mine.",
+        false,
+    )
+    .expect("self");
+    ops::new_asset(&ctx, &mut registry, Kind::Skill, "my-skill", "Mine.", false).expect("skill");
+    ops::new_asset(&ctx, &mut registry, Kind::Agent, "my-agent", "Mine.", false).expect("agent");
+    ops::new_asset(
+        &ctx,
+        &mut registry,
+        Kind::Plugin,
+        "my-plugin",
+        "Mine.",
+        false,
+    )
+    .expect("plugin");
+
+    let mut app = App::new(ctx);
+    let mut terminal = Terminal::new(TestBackend::new(140, 40)).expect("terminal");
+
+    press(&mut app, KeyCode::Tab);
+    assert_eq!(app.tab, Tab::Skills);
+    assert!(
+        app.visible_indices()
+            .iter()
+            .all(|index| app.statuses[*index].kind == Kind::Skill)
+    );
+    terminal
+        .draw(|frame| ui::draw(frame, &mut app))
+        .expect("draw");
+    let text = buffer_text(terminal.backend().buffer());
+    assert!(text.contains("Skills (0 vendored, 2 authored)"));
+    assert!(!text.contains("my-agent"));
+    assert!(!text.contains("my-plugin"));
+
+    press(&mut app, KeyCode::Tab);
+    assert_eq!(app.tab, Tab::Plugins);
+    terminal
+        .draw(|frame| ui::draw(frame, &mut app))
+        .expect("draw");
+    let text = buffer_text(terminal.backend().buffer());
+    assert!(text.contains("Plugins (0 vendored, 1 authored)"));
+    assert!(!text.contains("my-skill"));
+
+    press(&mut app, KeyCode::Tab);
+    assert_eq!(app.tab, Tab::Agents);
+    press(&mut app, KeyCode::Tab);
+    assert_eq!(app.tab, Tab::All);
+}
+
+#[test]
+fn the_dashboard_uses_the_terminal_background_and_a_black_selected_row() {
+    let (_dir, ctx) = context("background");
+    ops::init(&ctx, true).expect("init");
+    let mut registry = ctx.load().expect("registry");
+    ops::new_asset(
+        &ctx,
+        &mut registry,
+        Kind::Skill,
+        ops::SELF_SKILL_NAME,
+        "Mine.",
+        false,
+    )
+    .expect("self");
+    ops::new_asset(&ctx, &mut registry, Kind::Skill, "alpha", "Alpha.", false).expect("alpha");
+
+    let mut app = App::new(ctx);
+    app.notify_error("a notice must not paint a panel");
+    let mut terminal = Terminal::new(TestBackend::new(120, 36)).expect("terminal");
+    terminal
+        .draw(|frame| ui::draw(frame, &mut app))
+        .expect("draw");
+
+    let buffer = terminal.backend().buffer();
+    for (index, cell) in buffer.content.iter().enumerate() {
+        assert!(
+            cell.bg == ratatui::style::Color::Reset || cell.bg == ratatui::style::Color::Black,
+            "cell {index} has a panel background: {:?}",
+            cell.bg
+        );
+    }
+
+    let selected_y = (0..buffer.area.height)
+        .find(|y| row_text(buffer, *y).contains('›'))
+        .expect("selected row");
+    for x in 0..buffer.area.width {
+        let cell = buffer.cell((x, selected_y)).expect("cell");
+        assert_eq!(
+            cell.bg,
+            ratatui::style::Color::Black,
+            "selected row column {x} is not black"
+        );
+    }
+
+    // The filter field is a promptui TextField, which paints its own
+    // background; the dashboard restores the terminal background over it.
+    press(&mut app, KeyCode::Char('/'));
+    terminal
+        .draw(|frame| ui::draw(frame, &mut app))
+        .expect("draw");
+    for (index, cell) in terminal.backend().buffer().content.iter().enumerate() {
+        assert!(
+            cell.bg == ratatui::style::Color::Reset || cell.bg == ratatui::style::Color::Black,
+            "filter cell {index} has a panel background: {:?}",
+            cell.bg
+        );
+    }
+}
+
+#[test]
+fn a_long_description_is_truncated_but_the_essentials_stay_visible() {
+    let (_dir, ctx) = context("detail");
+    ops::init(&ctx, true).expect("init");
+    let mut registry = ctx.load().expect("registry");
+    ops::new_asset(
+        &ctx,
+        &mut registry,
+        Kind::Skill,
+        ops::SELF_SKILL_NAME,
+        "Mine.",
+        false,
+    )
+    .expect("self");
+    ops::new_asset(&ctx, &mut registry, Kind::Skill, "long", "Long.", false).expect("long");
+
+    let description = format!(
+        "{} omega",
+        "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu \
+         nu xi omicron pi rho sigma tau upsilon phi chi psi "
+            .repeat(4)
+    );
+    let path = ctx.paths.asset_path(Kind::Skill, "authored", "long");
+    std::fs::write(
+        path.join("SKILL.md"),
+        format!("---\ndescription: {description}\nmetadata:\n  version: 9.9.9\n---\n# long\n"),
+    )
+    .expect("write skill");
+
+    let mut app = App::new(ctx);
+    let position = app
+        .visible_indices()
+        .into_iter()
+        .position(|index| app.statuses[index].id == "long")
+        .expect("long");
+    app.selected = position;
+
+    let mut terminal = Terminal::new(TestBackend::new(120, 40)).expect("terminal");
+    terminal
+        .draw(|frame| ui::draw(frame, &mut app))
+        .expect("draw");
+    let text = buffer_text(terminal.backend().buffer());
+    assert!(text.contains('…'), "the description is ellipsized");
+    assert!(text.contains("origin"));
+    assert!(text.contains("authored"));
+    assert!(text.contains("link"));
+    assert!(text.contains("source"));
+    assert!(text.contains("version"));
+    assert!(text.contains("9.9.9"));
+    assert!(!text.contains("omega"), "the description does not overflow");
+}
+
+#[test]
+fn enter_opens_a_scrollable_viewer_for_the_selected_asset() {
+    let (_dir, ctx) = context("viewer-scroll");
+    ops::init(&ctx, true).expect("init");
+    let mut registry = ctx.load().expect("registry");
+    ops::new_asset(
+        &ctx,
+        &mut registry,
+        Kind::Skill,
+        ops::SELF_SKILL_NAME,
+        "Mine.",
+        false,
+    )
+    .expect("self");
+    ops::new_asset(&ctx, &mut registry, Kind::Skill, "long", "Long.", false).expect("long");
+
+    let path = ctx.paths.asset_path(Kind::Skill, "authored", "long");
+    let mut content = String::from("---\nname: long\n---\n");
+    for line in 0..200 {
+        content.push_str(&format!("line {line:03} of a long skill file\n"));
+    }
+    content.push_str("THE-END-OF-THE-FILE\n");
+    std::fs::write(path.join("SKILL.md"), content).expect("write skill");
+
+    let mut app = App::new(ctx);
+    let position = app
+        .visible_indices()
+        .into_iter()
+        .position(|index| app.statuses[index].id == "long")
+        .expect("long");
+    app.selected = position;
+
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(app.mode, Mode::Viewer);
+    let mut terminal = Terminal::new(TestBackend::new(120, 40)).expect("terminal");
+    terminal
+        .draw(|frame| ui::draw(frame, &mut app))
+        .expect("draw");
+    let text = buffer_text(terminal.backend().buffer());
+    assert!(text.contains("viewer · skill/long"));
+    assert!(!text.contains("THE-END-OF-THE-FILE"));
+
+    press(&mut app, KeyCode::Char('G'));
+    terminal
+        .draw(|frame| ui::draw(frame, &mut app))
+        .expect("draw");
+    let text = buffer_text(terminal.backend().buffer());
+    assert!(
+        text.contains("THE-END-OF-THE-FILE"),
+        "G reaches the end of the file"
+    );
+    assert!(app.viewer.as_ref().expect("viewer").scroll > 0);
+    assert!(
+        app.viewer.as_ref().expect("viewer").scroll
+            <= app.viewer.as_ref().expect("viewer").max_scroll
+    );
+
+    press(&mut app, KeyCode::Char('g'));
+    terminal
+        .draw(|frame| ui::draw(frame, &mut app))
+        .expect("draw");
+    assert!(!buffer_text(terminal.backend().buffer()).contains("THE-END-OF-THE-FILE"));
+
+    // The viewer keeps the terminal background too.
+    for (index, cell) in terminal.backend().buffer().content.iter().enumerate() {
+        assert!(
+            cell.bg == ratatui::style::Color::Reset || cell.bg == ratatui::style::Color::Black,
+            "viewer cell {index} has a panel background: {:?}",
+            cell.bg
+        );
+    }
+
+    press(&mut app, KeyCode::Esc);
+    assert_eq!(app.mode, Mode::Normal);
+}
+
+#[test]
+fn the_viewer_selects_the_primary_file_for_each_kind() {
+    let (_dir, ctx) = context("viewer-files");
+    ops::init(&ctx, true).expect("init");
+    let mut registry = ctx.load().expect("registry");
+    ops::new_asset(
+        &ctx,
+        &mut registry,
+        Kind::Skill,
+        ops::SELF_SKILL_NAME,
+        "Mine.",
+        false,
+    )
+    .expect("self");
+    ops::new_asset(&ctx, &mut registry, Kind::Skill, "alpha", "Alpha.", false).expect("skill");
+    ops::new_asset(&ctx, &mut registry, Kind::Agent, "think", "Think.", false).expect("agent");
+    ops::new_asset(&ctx, &mut registry, Kind::Plugin, "timer", "Timer.", false).expect("plugin");
+
+    let registry = ctx.load().expect("registry");
+    let statuses = ops::list(&ctx, &registry, &[], &[], false, false).expect("list");
+    let status = |kind, id: &str| {
+        statuses
+            .iter()
+            .find(|status| status.kind == kind && status.id == id)
+            .expect("status")
+    };
+
+    let skill = Viewer::open(status(Kind::Skill, "alpha"));
+    assert!(
+        skill
+            .content_path
+            .as_deref()
+            .is_some_and(|path| path.ends_with("SKILL.md"))
+    );
+
+    let agent = Viewer::open(status(Kind::Agent, "think"));
+    assert!(
+        agent
+            .content_path
+            .as_deref()
+            .is_some_and(|path| path.ends_with("think.md"))
+    );
+
+    let plugin_dir = ctx.paths.asset_path(Kind::Plugin, "authored", "timer");
+    std::fs::write(plugin_dir.join("README.md"), "# Timer plugin\n").expect("readme");
+    let plugin = Viewer::open(status(Kind::Plugin, "timer"));
+    assert!(
+        plugin
+            .content_path
+            .as_deref()
+            .is_some_and(|path| path.ends_with("README.md"))
+    );
+    assert_eq!(plugin.content, vec!["# Timer plugin"]);
+
+    std::fs::remove_file(plugin_dir.join("README.md")).expect("remove readme");
+    let plugin = Viewer::open(status(Kind::Plugin, "timer"));
+    assert!(
+        plugin
+            .content_path
+            .as_deref()
+            .is_some_and(|path| path.ends_with("package.json"))
+    );
+    assert!(plugin.content.join("\n").contains("timer"));
+}
+
+#[test]
+fn a_repository_declaration_opens_a_message_instead_of_panicking() {
+    let (dir, ctx) = context("viewer-repo");
+    ops::init(&ctx, true).expect("init");
+    let mut registry = ctx.load().expect("registry");
+    ops::new_asset(
+        &ctx,
+        &mut registry,
+        Kind::Skill,
+        ops::SELF_SKILL_NAME,
+        "Mine.",
+        false,
+    )
+    .expect("self");
+    let missing = format!("file://{}", dir.path().join("missing").display());
+    ops::declare_repo(
+        &ctx,
+        &ops::AddOptions {
+            repo: missing,
+            path: ".".to_string(),
+            kinds: vec![Kind::Skill],
+            as_id: None,
+            branch: None,
+            rev: None,
+            no_fetch: true,
+            no_install: true,
+        },
+        &mut registry,
+    )
+    .expect("declare");
+
+    let statuses =
+        ops::list(&ctx, &ctx.load().expect("registry"), &[], &[], false, false).expect("list");
+    let repo = statuses
+        .iter()
+        .find(|status| status.is_repo())
+        .expect("repo");
+    let viewer = Viewer::open(repo);
+    assert!(viewer.content.is_empty());
+    assert!(
+        viewer
+            .message
+            .as_deref()
+            .is_some_and(|message| message.contains("Repository declaration"))
+    );
+}
+
+fn row_text(buffer: &ratatui::buffer::Buffer, y: u16) -> String {
+    let mut text = String::new();
+    for x in buffer.area.x..buffer.area.x + buffer.area.width {
+        if let Some(cell) = buffer.cell((x, y)) {
+            text.push_str(cell.symbol());
+        }
+    }
+    text
 }
 
 fn buffer_text(buffer: &ratatui::buffer::Buffer) -> String {

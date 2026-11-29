@@ -1,7 +1,9 @@
 //! Promptui dashboard for agency-manager.
 
 pub mod app;
+pub mod notice;
 pub mod ui;
+pub mod viewer;
 pub mod wizard;
 
 use std::time::Duration;

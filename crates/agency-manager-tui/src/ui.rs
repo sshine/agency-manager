@@ -1,20 +1,35 @@
 //! Ratatui rendering for the agency-manager dashboard.
 
 use promptui_core::theme::Theme;
-use promptui_core::widgets::border_box::{BorderBox, BorderStyle};
+use promptui_core::widgets::scrollbar::Scrollbar;
 use ratatui::Frame;
+use ratatui::buffer::Buffer;
 use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
-use ratatui::style::{Modifier, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span, Text};
-use ratatui::widgets::{Block, Borders, Cell, Clear, Paragraph, Row, Table, TableState, Wrap};
+use ratatui::widgets::{
+    Block, Borders, Cell, Clear, Paragraph, Row, Table, TableState, Widget, Wrap,
+};
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-use agency_manager_core::git::Upstream;
 use agency_manager_core::install::LinkState;
 use agency_manager_core::ops::UpstreamGroup;
 use agency_manager_core::registry::Origin;
 use agency_manager_core::status::AssetStatus;
 
-use crate::app::{App, ConfirmAction, FieldKind, Form, Mode};
+use crate::app::{App, ConfirmAction, FieldKind, Form, Mode, Tab, origin_label};
+use crate::viewer::Viewer;
+
+/// Full-width heavy rule used between major dashboard sections.
+const HEAVY_RULE: &str = "━";
+/// Light rule used inside the viewer modal.
+const LIGHT_RULE: &str = "─";
+/// Horizontal space between tab labels.
+const TAB_GAP: u16 = 2;
+/// Height of the detail pane, including its title rule.
+const DETAIL_HEIGHT: u16 = 10;
+/// How many wrapped description lines the compact detail pane shows.
+const DESCRIPTION_LINES: usize = 3;
 
 pub fn draw(frame: &mut Frame, app: &mut App) {
     let area = frame.area();
@@ -25,25 +40,37 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     }
 
     let filter_height = if app.mode == Mode::Filter { 1 } else { 0 };
+    let tab_labels = app.tab_labels();
+    let tab_height = tab_bar_height(&tab_labels, area.width);
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
             Constraint::Length(1),
+            Constraint::Length(tab_height),
             Constraint::Length(filter_height),
-            Constraint::Min(6),
-            Constraint::Length(9),
+            Constraint::Length(1),
+            Constraint::Min(5),
+            Constraint::Length(DETAIL_HEIGHT),
+            Constraint::Length(1),
             Constraint::Length(2),
         ])
         .split(area);
 
     draw_header(frame, app, chunks[0]);
+    draw_tabs(frame, app, &tab_labels, chunks[1]);
     if app.mode == Mode::Filter {
         app.filter.set_focused(true);
-        frame.render_widget(&app.filter, chunks[1]);
+        frame.render_widget(&app.filter, chunks[2]);
+        // promptui's TextField paints its own element background. The
+        // dashboard is intentionally transparent so the terminal background
+        // shows through; keep the field's text and cursor, drop only its bg.
+        reset_background(frame.buffer_mut(), chunks[2]);
     }
-    draw_table(frame, app, chunks[2]);
-    draw_detail(frame, app, chunks[3]);
-    draw_keybar(frame, app, chunks[4]);
+    draw_rule(frame, chunks[3], app.theme, None);
+    draw_table(frame, app, chunks[4]);
+    draw_detail(frame, app, chunks[5]);
+    draw_rule(frame, chunks[6], app.theme, None);
+    draw_keybar(frame, app, chunks[7]);
 
     match app.mode {
         Mode::Help => draw_help(frame, app, area),
@@ -59,6 +86,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
             }
         }
         Mode::Upstreams => draw_upstreams(frame, app, area),
+        Mode::Viewer => draw_viewer(frame, app, area),
         _ => {}
     }
 
@@ -66,7 +94,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
 }
 
 fn draw_header(frame: &mut Frame, app: &App, area: Rect) {
-    let mut spans = vec![
+    let spans = vec![
         Span::styled(
             "agency-manager",
             Style::default()
@@ -83,19 +111,12 @@ fn draw_header(frame: &mut Frame, app: &App, area: Rect) {
             app.ctx.paths.dest().display().to_string(),
             Style::default().fg(app.theme.text_muted),
         ),
-    ];
-    if let Some(kind) = app.kind_filter {
-        spans.push(Span::styled(
-            format!("  kind: {kind}"),
-            Style::default().fg(app.theme.primary),
-        ));
-    }
-    if app.ctx.offline {
-        spans.push(Span::styled(
-            "  offline",
+        Span::styled(
+            if app.ctx.offline { "  offline" } else { "" },
             Style::default().fg(app.theme.warning),
-        ));
-    }
+        ),
+    ];
+    let mut spans = spans;
     if let Some(network) = &app.network {
         let meter = network_meter(network.frame, 12);
         spans.push(Span::styled(
@@ -129,13 +150,91 @@ fn network_meter(frame: u64, width: usize) -> String {
     meter
 }
 
+/// How many rows the tab bar needs at this terminal width.
+fn tab_bar_height(labels: &[(Tab, String)], width: u16) -> u16 {
+    if width == 0 {
+        return 1;
+    }
+    let total: u16 = labels
+        .iter()
+        .map(|(_, label)| UnicodeWidthStr::width(label.as_str()) as u16)
+        .sum::<u16>()
+        + TAB_GAP * labels.len().saturating_sub(1) as u16;
+    total.div_ceil(width).clamp(1, 2)
+}
+
+fn draw_tabs(frame: &mut Frame, app: &App, labels: &[(Tab, String)], area: Rect) {
+    if area.height == 0 || area.width == 0 {
+        return;
+    }
+    let buffer = frame.buffer_mut();
+    let mut x = area.x;
+    let mut y = area.y;
+    for (tab, label) in labels {
+        let width = UnicodeWidthStr::width(label.as_str()) as u16;
+        if x > area.x && x.saturating_add(width) > area.right() {
+            x = area.x;
+            y = y.saturating_add(1);
+            if y >= area.bottom() {
+                break;
+            }
+        }
+        let style = if *tab == app.tab {
+            Style::default()
+                .fg(app.theme.primary)
+                .add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
+        } else {
+            Style::default().fg(app.theme.text_muted)
+        };
+        buffer.set_stringn(x, y, label, width as usize, style);
+        x = x.saturating_add(width).saturating_add(TAB_GAP);
+    }
+}
+
+/// Draw a full-width horizontal rule, optionally with a title in the rule.
+fn draw_rule(frame: &mut Frame, area: Rect, theme: Theme, title: Option<&str>) {
+    if area.height == 0 || area.width == 0 {
+        return;
+    }
+    let rule_style = Style::default().fg(theme.border);
+    let mut spans = Vec::new();
+    let mut used = 0u16;
+
+    if let Some(title) = title {
+        spans.push(Span::styled(format!("{HEAVY_RULE} "), rule_style));
+        used = used.saturating_add(2);
+        let title = truncate_display(title, area.width.saturating_sub(4) as usize);
+        let title_width = UnicodeWidthStr::width(title.as_str()) as u16;
+        spans.push(Span::styled(
+            title,
+            Style::default()
+                .fg(theme.primary)
+                .add_modifier(Modifier::BOLD),
+        ));
+        spans.push(Span::styled(format!(" {HEAVY_RULE}"), rule_style));
+        used = used.saturating_add(title_width).saturating_add(2);
+    }
+
+    let remaining = area.width.saturating_sub(used);
+    if remaining > 0 {
+        spans.push(Span::styled(
+            HEAVY_RULE.repeat(remaining as usize),
+            rule_style,
+        ));
+    }
+    frame.render_widget(Paragraph::new(Line::from(spans)), area);
+}
+
 fn draw_table(frame: &mut Frame, app: &App, area: Rect) {
     let visible = app.visible_indices();
     if visible.is_empty() {
         let text = if app.statuses.is_empty() {
             "No assets yet. Press a to vendor one, n to author one, o to adopt an existing one."
+                .to_string()
+        } else if app.tab == Tab::All {
+            "No asset matches the filter.".to_string()
         } else {
-            "No asset matches the filter."
+            "No assets in this tab. Press Tab to see all kinds.".to_string()
         };
         frame.render_widget(
             Paragraph::new(text)
@@ -181,7 +280,7 @@ fn draw_table(frame: &mut Frame, app: &App, area: Rect) {
         .header(header)
         .row_highlight_style(
             Style::default()
-                .bg(app.theme.element_bg)
+                .bg(Color::Black)
                 .fg(app.theme.primary)
                 .add_modifier(Modifier::BOLD),
         )
@@ -267,76 +366,235 @@ fn row_for(status: &AssetStatus, theme: Theme) -> Row<'static> {
 }
 
 fn draw_detail(frame: &mut Frame, app: &App, area: Rect) {
+    if area.height == 0 || area.width == 0 {
+        return;
+    }
+    let title_row = Rect::new(area.x, area.y, area.width, 1);
+    let content = Rect::new(
+        area.x.saturating_add(1),
+        area.y.saturating_add(1),
+        area.width.saturating_sub(2),
+        area.height.saturating_sub(1),
+    );
+
     let Some(status) = app.selected_status() else {
-        let block = BorderBox::new(app.theme, BorderStyle::Rounded).title("details".to_string());
-        block.render_chrome(area, frame.buffer_mut());
+        draw_rule(frame, title_row, app.theme, Some("details"));
+        frame.render_widget(
+            Paragraph::new(Line::from(Span::styled(
+                "No asset selected.",
+                Style::default().fg(app.theme.text_muted),
+            ))),
+            content,
+        );
         return;
     };
 
-    let title = format!("{} · {}", status.label(), origin_label(status));
-    let block = BorderBox::new(app.theme, BorderStyle::Rounded)
-        .title(title)
-        .padding(promptui_core::widgets::padding::Padding::symmetric(1, 0));
-    let inner = block.inner_area(area);
-    block.render_chrome(area, frame.buffer_mut());
+    let title = format!("details · {} · {}", status.label(), origin_label(status));
+    draw_rule(frame, title_row, app.theme, Some(&title));
 
-    let paragraph = Paragraph::new(detail_text(status, app.theme)).wrap(Wrap { trim: false });
-    frame.render_widget(paragraph, inner);
+    let paragraph = Paragraph::new(detail_text(status, app.theme, content.width as usize))
+        .wrap(Wrap { trim: false });
+    frame.render_widget(paragraph, content);
 }
 
-fn detail_text(status: &AssetStatus, theme: Theme) -> Text<'static> {
-    let mut lines = Vec::new();
-    let description = status
-        .description
-        .clone()
-        .unwrap_or_else(|| "(no description)".to_string());
-    lines.push(Line::from(Span::styled(
-        description,
-        Style::default().fg(theme.text),
-    )));
+/// The compact detail pane: a short description plus the essential facts.
+///
+/// Repository, path, branch, revision and managed path are intentionally kept
+/// in the viewer modal, not here, so a long description cannot push the facts
+/// out of the pane.
+fn detail_text(status: &AssetStatus, theme: Theme, width: usize) -> Text<'static> {
+    let mut lines: Vec<Line<'static>> = description_lines(status.description.as_deref(), width)
+        .into_iter()
+        .map(|line| Line::from(Span::styled(line, Style::default().fg(theme.text))))
+        .collect();
     lines.push(Line::from(""));
 
-    let mut facts: Vec<(String, String)> = Vec::new();
-    facts.push(("kind".to_string(), status.kind.to_string()));
-    facts.push(("id".to_string(), status.id.clone()));
-    if status.logical_name() != status.id {
-        facts.push(("name".to_string(), status.logical_name().to_string()));
-    }
-    facts.push(("source".to_string(), status.source.clone()));
-    facts.push(("link".to_string(), link_label(&status.link).to_string()));
-    if let Some((repo, path, branch, rev)) = status.repo_field() {
-        facts.push(("repo".to_string(), repo.to_string()));
-        facts.push(("path".to_string(), path.to_string()));
-        facts.push(("branch".to_string(), branch.to_string()));
-        facts.push(("rev".to_string(), rev.to_string()));
-        facts.push((
-            "upstream".to_string(),
-            upstream_label(status.upstream.as_ref()),
-        ));
-    } else if let Some((repo, path)) = status.repo_target() {
-        facts.push(("repo".to_string(), repo.to_string()));
-        facts.push(("path".to_string(), path.to_string()));
-        facts.push(("state".to_string(), "repository declaration".to_string()));
-    }
-    if let Some(version) = &status.version {
-        facts.push(("version".to_string(), version.clone()));
-    }
-    facts.push((
-        "managed".to_string(),
-        status.managed_path.display().to_string(),
+    let (origin, origin_color) = origin_badge(status, theme);
+    let (link, link_color) = link_badge(&status.link, theme);
+    lines.push(Line::from(vec![
+        Span::styled("origin  ", Style::default().fg(theme.text_muted)),
+        Span::styled(origin, Style::default().fg(origin_color)),
+        Span::styled("    link  ", Style::default().fg(theme.text_muted)),
+        Span::styled(link, Style::default().fg(link_color)),
+    ]));
+
+    lines.push(fact_line(
+        theme,
+        "source",
+        truncate_display(&status.source, width.saturating_sub(8)),
+        theme.text,
     ));
-    if let Some(note) = &status.note {
-        facts.push(("note".to_string(), note.clone()));
+
+    let mut version_spans = Vec::new();
+    if let Some(version) = &status.version {
+        version_spans.push(Span::styled(
+            "version  ",
+            Style::default().fg(theme.text_muted),
+        ));
+        version_spans.push(Span::styled(
+            truncate_display(version, width.saturating_sub(9)),
+            Style::default().fg(theme.text),
+        ));
+    }
+    if status.is_vendored() {
+        if !version_spans.is_empty() {
+            version_spans.push(Span::styled("    ", Style::default()));
+        }
+        version_spans.push(Span::styled(
+            "upstream  ",
+            Style::default().fg(theme.text_muted),
+        ));
+        version_spans.push(Span::styled(
+            truncate_display(&status.behind_label(), width.saturating_sub(10)),
+            Style::default().fg(if status.is_outdated() {
+                theme.warning
+            } else {
+                theme.text
+            }),
+        ));
+    }
+    if !version_spans.is_empty() {
+        lines.push(Line::from(version_spans));
     }
 
-    for (key, value) in facts {
-        lines.push(Line::from(vec![
-            Span::styled(format!("{key:<9}"), Style::default().fg(theme.text_muted)),
-            Span::styled(value, Style::default().fg(theme.text)),
-        ]));
+    if let Some(note) = &status.note {
+        lines.push(fact_line(
+            theme,
+            "note",
+            truncate_display(note, width.saturating_sub(6)),
+            theme.warning,
+        ));
     }
 
     Text::from(lines)
+}
+
+fn fact_line(theme: Theme, label: &str, value: String, color: Color) -> Line<'static> {
+    Line::from(vec![
+        Span::styled(format!("{label:<8}"), Style::default().fg(theme.text_muted)),
+        Span::styled(value, Style::default().fg(color)),
+    ])
+}
+
+fn origin_badge(status: &AssetStatus, theme: Theme) -> (&'static str, Color) {
+    if !status.registered {
+        ("unregistered", theme.warning)
+    } else if status.is_repo() {
+        if status.repo_error().is_some() {
+            ("faulty", theme.error)
+        } else if status.repo_status().is_some() {
+            ("empty", theme.warning)
+        } else {
+            ("repo", theme.warning)
+        }
+    } else if status.is_vendored() {
+        ("vendored", theme.secondary)
+    } else {
+        ("authored", theme.success)
+    }
+}
+
+fn link_badge(link: &LinkState, theme: Theme) -> (&'static str, Color) {
+    match link {
+        LinkState::Linked => ("linked", theme.success),
+        LinkState::Unlinked => ("unlinked", theme.warning),
+        LinkState::Broken => ("broken", theme.error),
+        LinkState::ForeignDir => ("foreign directory", theme.error),
+        LinkState::ForeignSymlink => ("foreign symlink", theme.error),
+    }
+}
+
+/// Wrap a description, keeping at most [`DESCRIPTION_LINES`] visual lines.
+fn description_lines(description: Option<&str>, width: usize) -> Vec<String> {
+    let text = description.unwrap_or("(no description)");
+    let mut lines = wrapped_text(text, width);
+    if lines.len() > DESCRIPTION_LINES {
+        lines.truncate(DESCRIPTION_LINES);
+        if let Some(last) = lines.pop() {
+            lines.push(with_ellipsis(&last, width));
+        }
+    }
+    lines
+}
+
+/// Collapse whitespace, then word-wrap to `width` columns.
+fn wrapped_text(text: &str, width: usize) -> Vec<String> {
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if text.is_empty() {
+        return vec![String::new()];
+    }
+    let width = width.max(1) as u16;
+    promptui_core::widgets::word_wrap::wrap_line_strs(&text, width)
+        .into_iter()
+        .map(|line| line.trim_end().to_string())
+        .collect()
+}
+
+/// Wrap one logical line without collapsing its internal spacing.
+fn wrapped_line(line: &str, width: usize) -> Vec<String> {
+    if line.is_empty() {
+        return vec![String::new()];
+    }
+    let width = width.max(1) as u16;
+    promptui_core::widgets::word_wrap::wrap_line_strs(line, width)
+        .into_iter()
+        .map(|segment| segment.trim_end().to_string())
+        .collect()
+}
+
+fn with_ellipsis(line: &str, width: usize) -> String {
+    if width == 0 {
+        return String::new();
+    }
+    let line = line.trim_end();
+    if UnicodeWidthStr::width(line) < width {
+        return format!("{line}…");
+    }
+    let mut out = String::new();
+    let mut used = 0usize;
+    for ch in line.chars() {
+        let char_width = ch.width().unwrap_or(0);
+        if used + char_width > width.saturating_sub(1) {
+            break;
+        }
+        out.push(ch);
+        used += char_width;
+    }
+    out.push('…');
+    out
+}
+
+fn truncate_display(text: &str, width: usize) -> String {
+    if width == 0 {
+        return String::new();
+    }
+    if UnicodeWidthStr::width(text) <= width {
+        return text.to_string();
+    }
+    let mut out = String::new();
+    let mut used = 0usize;
+    for ch in text.chars() {
+        let char_width = ch.width().unwrap_or(0);
+        if used + char_width > width.saturating_sub(1) {
+            break;
+        }
+        out.push(ch);
+        used += char_width;
+    }
+    out.push('…');
+    out
+}
+
+/// promptui widgets such as TextField paint their own background. Keep their
+/// glyphs and foreground styles but let the terminal background show through.
+fn reset_background(buffer: &mut Buffer, area: Rect) {
+    for y in area.y..area.y + area.height {
+        for x in area.x..area.x + area.width {
+            if let Some(cell) = buffer.cell_mut((x, y)) {
+                cell.set_bg(Color::Reset);
+            }
+        }
+    }
 }
 
 fn draw_keybar(frame: &mut Frame, app: &App, area: Rect) {
@@ -346,6 +604,18 @@ fn draw_keybar(frame: &mut Frame, app: &App, area: Rect) {
             Span::raw(" apply filter   "),
             Span::styled("Esc", key_style(app.theme)),
             Span::raw(" clear filter"),
+        ])]
+    } else if app.mode == Mode::Viewer {
+        vec![Line::from(vec![
+            Span::raw(" "),
+            Span::styled("j/k", key_style(app.theme)),
+            Span::raw(" scroll   "),
+            Span::styled("PgUp/PgDn", key_style(app.theme)),
+            Span::raw(" page   "),
+            Span::styled("g/G", key_style(app.theme)),
+            Span::raw(" top / bottom   "),
+            Span::styled("q/Esc", key_style(app.theme)),
+            Span::raw(" close"),
         ])]
     } else {
         vec![
@@ -378,8 +648,10 @@ fn draw_keybar(frame: &mut Frame, app: &App, area: Rect) {
                 Span::raw(" remove   "),
                 Span::styled("e", key_style(app.theme)),
                 Span::raw(" edit   "),
-                Span::styled("f", key_style(app.theme)),
-                Span::raw(" kind   "),
+                Span::styled("Enter", key_style(app.theme)),
+                Span::raw(" view   "),
+                Span::styled("Tab", key_style(app.theme)),
+                Span::raw(" tabs   "),
                 Span::styled("/", key_style(app.theme)),
                 Span::raw(" filter   "),
                 Span::styled("v", key_style(app.theme)),
@@ -401,7 +673,7 @@ fn key_style(theme: Theme) -> Style {
 }
 
 fn draw_help(frame: &mut Frame, app: &App, area: Rect) {
-    let rect = centered(area, 80, 23);
+    let rect = centered(area, 80, 24);
     frame.render_widget(Clear, rect);
     let block = Block::default()
         .borders(Borders::ALL)
@@ -413,19 +685,20 @@ fn draw_help(frame: &mut Frame, app: &App, area: Rect) {
         Line::from("  u / U      update selected / scope      s / S   sync selected / scope"),
         Line::from("  i / I      link selected / scope        x   unlink selected"),
         Line::from("  d          remove selected              o   adopt an existing asset"),
-        Line::from("  e          edit primary file            f   cycle kind filter"),
+        Line::from("  e          edit primary file            Enter  open the asset viewer"),
+        Line::from("  Tab        next tab (All, Skills, Plugins, Agents)"),
         Line::from("  r          refresh status               /   text filter"),
         Line::from("  v          upstream overview            ?   this help"),
         Line::from("  j/k ↑/↓    move                         g/G top / bottom"),
-        Line::from("  Enter      show a summary               q   quit"),
+        Line::from("  q          quit"),
         Line::from(""),
+        Line::from("  In the viewer: j/k or ↑/↓ scroll, PgUp/PgDn page, g/G top/bottom,"),
+        Line::from("  q/Esc close. The detail pane keeps the essentials; the viewer shows"),
+        Line::from("  the primary file and its full path."),
+        Line::from(""),
+        Line::from("  Tabs scope U/S/I to the active kind; All covers every kind."),
         Line::from("  Kinds: skills (SKILL.md), agents (*.md), plugins (package.json)."),
-        Line::from(
-            "  Vendored = copied from upstream. Authored = written in the managed directory.",
-        ),
         Line::from("  BEHIND is repo/path: commits on the branch, and those touching the asset."),
-        Line::from("  A faulty repo failed to resolve; press s or u on it to retry."),
-        Line::from("  In the upstream overview, Enter unlinks every asset from one repository."),
         Line::from(""),
         Line::from("  Press any key to close."),
     ];
@@ -483,7 +756,7 @@ fn draw_upstreams(frame: &mut Frame, app: &App, area: Rect) {
         )
         .row_highlight_style(
             Style::default()
-                .bg(app.theme.element_bg)
+                .bg(Color::Black)
                 .fg(app.theme.primary)
                 .add_modifier(Modifier::BOLD),
         )
@@ -549,7 +822,7 @@ fn draw_form(frame: &mut Frame, app: &App, form: &Form, area: Rect) {
             let label = if field.is_on() {
                 field.placeholder
             } else {
-                "vendor only; do not link"
+                "vendor only; do not link (default)"
             };
             Span::styled(
                 format!("[{check}] {label}"),
@@ -587,7 +860,7 @@ fn draw_form(frame: &mut Frame, app: &App, form: &Form, area: Rect) {
 }
 
 fn draw_confirm(frame: &mut Frame, app: &App, prompt: &str, wizard: bool, area: Rect) {
-    let rect = centered(area, 64, 7);
+    let rect = centered(area, 72, 7);
     frame.render_widget(Clear, rect);
     let block = Block::default()
         .borders(Borders::ALL)
@@ -604,7 +877,10 @@ fn draw_confirm(frame: &mut Frame, app: &App, prompt: &str, wizard: bool, area: 
             Span::raw(" no"),
         ]),
     ];
-    frame.render_widget(Paragraph::new(text).block(block), rect);
+    frame.render_widget(
+        Paragraph::new(text).block(block).wrap(Wrap { trim: false }),
+        rect,
+    );
 }
 
 fn draw_init(frame: &mut Frame, app: &App, area: Rect) {
@@ -639,6 +915,151 @@ fn draw_init(frame: &mut Frame, app: &App, area: Rect) {
     frame.render_widget(Paragraph::new(text).block(block), rect);
 }
 
+fn draw_viewer(frame: &mut Frame, app: &mut App, area: Rect) {
+    let theme = app.theme;
+    let Some(viewer) = &mut app.viewer else {
+        return;
+    };
+    let width = area.width.saturating_sub(6);
+    let height = area.height.saturating_sub(4);
+    let rect = centered(area, width, height);
+    frame.render_widget(Clear, rect);
+
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_style(Style::default().fg(theme.primary))
+        .title(format!(" viewer · {} ", viewer.title));
+    let inner = block.inner(rect);
+    frame.render_widget(block, rect);
+    if inner.width == 0 || inner.height == 0 {
+        return;
+    }
+
+    let chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Length(1),
+            Constraint::Length(1),
+            Constraint::Length(1),
+            Constraint::Min(2),
+            Constraint::Length(1),
+        ])
+        .split(inner);
+
+    let facts = truncate_display(&viewer.facts, chunks[0].width as usize);
+    frame.render_widget(
+        Paragraph::new(Line::from(Span::styled(
+            facts,
+            Style::default().fg(theme.text).add_modifier(Modifier::BOLD),
+        ))),
+        chunks[0],
+    );
+
+    let path = truncate_display(
+        &format!("managed  {}", viewer.managed_path.display()),
+        chunks[1].width as usize,
+    );
+    frame.render_widget(
+        Paragraph::new(Line::from(Span::styled(
+            path,
+            Style::default().fg(theme.text_muted),
+        ))),
+        chunks[1],
+    );
+
+    frame.render_widget(
+        Paragraph::new(Line::from(Span::styled(
+            LIGHT_RULE.repeat(chunks[2].width as usize),
+            Style::default().fg(theme.border),
+        ))),
+        chunks[2],
+    );
+
+    let viewport = chunks[3].height as usize;
+    let mut body = viewer_body(viewer, chunks[3].width as usize);
+    let needs_scrollbar = chunks[3].width > 1 && body.len() > viewport;
+    if needs_scrollbar {
+        body = viewer_body(viewer, chunks[3].width.saturating_sub(1) as usize);
+    }
+    let content_height = body.len();
+    viewer.update_layout(content_height, viewport);
+
+    let lines: Vec<Line> = body.into_iter().map(Line::from).collect();
+    let scroll = viewer.scroll.min(u16::MAX as usize) as u16;
+    frame.render_widget(
+        Paragraph::new(Text::from(lines)).scroll((scroll, 0)),
+        chunks[3],
+    );
+
+    if needs_scrollbar {
+        let scrollbar = Scrollbar::new(
+            content_height.min(u16::MAX as usize) as u16,
+            chunks[3].height,
+            scroll,
+        )
+        .track_bg(Color::Reset)
+        .thumb_fg(theme.primary);
+        let bar_area = Rect::new(
+            chunks[3].right().saturating_sub(1),
+            chunks[3].y,
+            1,
+            chunks[3].height,
+        );
+        scrollbar.render(bar_area, frame.buffer_mut());
+    }
+
+    let hint = Line::from(vec![
+        Span::styled(" j/k", key_style(theme)),
+        Span::raw(" scroll   "),
+        Span::styled("PgUp/PgDn", key_style(theme)),
+        Span::raw(" page   "),
+        Span::styled("g/G", key_style(theme)),
+        Span::raw(" top / bottom   "),
+        Span::styled("q/Esc", key_style(theme)),
+        Span::raw(" close"),
+    ]);
+    let position = if content_height == 0 {
+        "0/0".to_string()
+    } else {
+        let start = viewer.scroll.min(viewer.max_scroll);
+        let end = (start + viewport).min(content_height);
+        format!("{}-{}/{}", start + 1, end, content_height)
+    };
+    let footer = Layout::default()
+        .direction(Direction::Horizontal)
+        .constraints([
+            Constraint::Min(10),
+            Constraint::Length(position.len() as u16),
+        ])
+        .split(chunks[4]);
+    frame.render_widget(Paragraph::new(hint), footer[0]);
+    frame.render_widget(
+        Paragraph::new(Line::from(Span::styled(
+            position,
+            Style::default().fg(theme.text_muted),
+        )))
+        .alignment(Alignment::Right),
+        footer[1],
+    );
+}
+
+fn viewer_body(viewer: &Viewer, width: usize) -> Vec<String> {
+    let mut body = Vec::new();
+    if let Some(message) = &viewer.message {
+        body.extend(wrapped_text(message, width));
+        if !viewer.content.is_empty() {
+            body.push(String::new());
+        }
+    }
+    for line in &viewer.content {
+        body.extend(wrapped_line(line, width));
+    }
+    if body.is_empty() {
+        body.push(String::new());
+    }
+    body
+}
+
 fn centered(area: Rect, width: u16, height: u16) -> Rect {
     let width = width.min(area.width);
     let height = height.min(area.height);
@@ -650,42 +1071,97 @@ fn centered(area: Rect, width: u16, height: u16) -> Rect {
     }
 }
 
-fn origin_label(status: &AssetStatus) -> &'static str {
-    if !status.registered {
-        "unregistered"
-    } else if status.is_repo() {
-        if status.repo_error().is_some() {
-            "faulty"
-        } else if status.repo_status().is_some() {
-            "empty"
-        } else {
-            "repo"
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use agency_manager_core::Kind;
+    use agency_manager_core::git::Upstream;
+    use agency_manager_core::status::AssetStatus;
+    use std::path::PathBuf;
+
+    fn status() -> AssetStatus {
+        AssetStatus {
+            kind: Kind::Skill,
+            id: "alpha".to_string(),
+            name: None,
+            source: "sshine/skills".to_string(),
+            origin: Origin::Vendored {
+                repo: "sshine/skills".to_string(),
+                path: "skills/alpha".to_string(),
+                branch: "main".to_string(),
+                rev: "0123456789abcdef".to_string(),
+            },
+            registered: true,
+            link: LinkState::Linked,
+            managed_path: PathBuf::from("/managed/skills/vendored/alpha"),
+            description: Some("Alpha description.".to_string()),
+            version: Some("1.2.3".to_string()),
+            upstream: Some(Upstream::Behind { repo: 3, path: 1 }),
+            note: None,
         }
-    } else if status.is_vendored() {
-        "vendored"
-    } else {
-        "authored"
     }
-}
 
-fn link_label(link: &LinkState) -> &'static str {
-    match link {
-        LinkState::Linked => "linked",
-        LinkState::Unlinked => "unlinked",
-        LinkState::Broken => "broken",
-        LinkState::ForeignDir => "foreign directory",
-        LinkState::ForeignSymlink => "foreign symlink",
+    fn flat(text: &Text<'static>) -> String {
+        text.lines
+            .iter()
+            .map(|line| {
+                line.spans
+                    .iter()
+                    .map(|span| span.content.as_ref())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
     }
-}
 
-fn upstream_label(upstream: Option<&Upstream>) -> String {
-    match upstream {
-        Some(Upstream::Current) => "current".to_string(),
-        Some(Upstream::Behind { repo, path }) => format!("{repo}/{path} behind"),
-        Some(Upstream::Diverged) => "diverged".to_string(),
-        Some(Upstream::PathRemoved { repo }) => format!("{repo} behind, path removed"),
-        Some(Upstream::Unreachable) => "unreachable".to_string(),
-        Some(Upstream::Unknown(reason)) => format!("unknown ({reason})"),
-        None => "not checked".to_string(),
+    #[test]
+    fn a_long_description_is_three_wrapped_lines_with_an_ellipsis() {
+        let description = "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu";
+        let lines = description_lines(Some(description), 18);
+        assert_eq!(lines.len(), DESCRIPTION_LINES);
+        assert!(lines.last().expect("last line").ends_with('…'));
+        assert!(
+            lines
+                .iter()
+                .all(|line| UnicodeWidthStr::width(line.as_str()) <= 18)
+        );
+        assert!(!lines.join(" ").contains("lambda"));
+    }
+
+    #[test]
+    fn the_detail_keeps_the_essentials() {
+        let text = detail_text(&status(), Theme::default(), 100);
+        let text = flat(&text);
+        assert!(text.contains("origin"));
+        assert!(text.contains("vendored"));
+        assert!(text.contains("link"));
+        assert!(text.contains("linked"));
+        assert!(text.contains("source"));
+        assert!(text.contains("sshine/skills"));
+        assert!(text.contains("version"));
+        assert!(text.contains("1.2.3"));
+        assert!(text.contains("upstream"));
+        assert!(text.contains("3/1"));
+        assert!(!text.contains("/managed/skills/vendored/alpha"));
+        assert!(!text.contains("branch"));
+        assert!(!text.contains("0123456"));
+    }
+
+    #[test]
+    fn a_short_description_is_not_padded_or_ellipsized() {
+        let lines = description_lines(Some("Short."), 20);
+        assert_eq!(lines, vec!["Short."]);
+    }
+
+    #[test]
+    fn tab_bar_height_grows_for_narrow_terminals() {
+        let labels = vec![
+            (Tab::All, "All (10 vendored, 10 authored)".to_string()),
+            (Tab::Skills, "Skills (5 vendored, 5 authored)".to_string()),
+            (Tab::Plugins, "Plugins (5 vendored, 5 authored)".to_string()),
+            (Tab::Agents, "Agents (0 vendored, 0 authored)".to_string()),
+        ];
+        assert_eq!(tab_bar_height(&labels, 200), 1);
+        assert_eq!(tab_bar_height(&labels, 60), 2);
     }
 }

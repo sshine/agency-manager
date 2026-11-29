@@ -15,6 +15,7 @@ agency-manager-core.workspace = true
 
 promptui-core.workspace = true
 ratatui.workspace = true
+unicode-width.workspace = true
 
 [dev-dependencies]
 ratatui.workspace = true

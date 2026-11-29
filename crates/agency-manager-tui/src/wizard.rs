@@ -39,7 +39,7 @@ impl WizardPrompt {
 pub const PROMPTS: &[WizardPrompt] = &[WizardPrompt {
     id: "manage-agency",
     version: 1,
-    question: "Install the agency-manager skill (manage-agency) now?",
+    question: "Install the agency-manager skill (manage-agency) for skills, agents and OpenCode plugins now?",
     action: WizardAction::ManageSkills,
 }];
 

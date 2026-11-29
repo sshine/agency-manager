@@ -7,12 +7,13 @@ use std::time::Instant;
 
 use promptui_core::input::Input;
 use promptui_core::theme::Theme;
-use promptui_core::widgets::notice::{Notice, NoticeLevel};
+use promptui_core::widgets::notice::NoticeLevel;
 use promptui_core::widgets::spinner::{Spinner, SpinnerStyle};
 use promptui_core::widgets::text_field::{TextField, TextFieldAction};
 
 use agency_manager_core::Kind;
 use agency_manager_core::git::Upstream;
+use agency_manager_core::install::LinkState;
 use agency_manager_core::ops::{self, Context, RemoveOptions, UpstreamGroup};
 use agency_manager_core::registry::Registry;
 use agency_manager_core::status::AssetStatus;
@@ -20,6 +21,8 @@ use agency_manager_core::wizard::{Answer, State as WizardState};
 
 use ratatui::crossterm::event::{KeyEvent, KeyEventKind};
 
+use crate::notice::Notice;
+use crate::viewer::Viewer;
 use crate::wizard::{WizardAction, WizardPrompt};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,6 +34,67 @@ pub enum Mode {
     Help,
     Init,
     Upstreams,
+    Viewer,
+}
+
+/// A dashboard tab. `All` is the aggregate of the three asset kinds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tab {
+    All,
+    Skills,
+    Plugins,
+    Agents,
+}
+
+impl Tab {
+    /// Tab order, as shown from left to right.
+    pub const ALL: [Tab; 4] = [Tab::All, Tab::Skills, Tab::Plugins, Tab::Agents];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Tab::All => "All",
+            Tab::Skills => "Skills",
+            Tab::Plugins => "Plugins",
+            Tab::Agents => "Agents",
+        }
+    }
+
+    /// The kind whose rows the tab shows, or `None` for all kinds.
+    pub fn kind(self) -> Option<Kind> {
+        match self {
+            Tab::All => None,
+            Tab::Skills => Some(Kind::Skill),
+            Tab::Plugins => Some(Kind::Plugin),
+            Tab::Agents => Some(Kind::Agent),
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            Tab::All => Tab::Skills,
+            Tab::Skills => Tab::Plugins,
+            Tab::Plugins => Tab::Agents,
+            Tab::Agents => Tab::All,
+        }
+    }
+
+    pub fn previous(self) -> Self {
+        match self {
+            Tab::All => Tab::Agents,
+            Tab::Skills => Tab::All,
+            Tab::Plugins => Tab::Skills,
+            Tab::Agents => Tab::Plugins,
+        }
+    }
+}
+
+/// Registered and unregistered asset counts for one tab.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TabCounts {
+    pub vendored: usize,
+    pub authored: usize,
+    pub unregistered: usize,
+    pub repo: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -175,7 +239,7 @@ pub struct App {
     pub registry: Option<Registry>,
     pub statuses: Vec<AssetStatus>,
     pub selected: usize,
-    pub kind_filter: Option<Kind>,
+    pub tab: Tab,
     pub mode: Mode,
     pub theme: Theme,
     pub notice: Notice,
@@ -186,6 +250,7 @@ pub struct App {
     pub filter_text: String,
     pub form: Option<Form>,
     pub confirm: Option<Confirm>,
+    pub viewer: Option<Viewer>,
     pub upstreams: Vec<UpstreamGroup>,
     pub upstream_selected: usize,
     pub should_quit: bool,
@@ -208,7 +273,7 @@ impl App {
             registry: None,
             statuses: Vec::new(),
             selected: 0,
-            kind_filter: None,
+            tab: Tab::All,
             mode: Mode::Normal,
             theme,
             notice: Notice::new(theme),
@@ -219,6 +284,7 @@ impl App {
             filter_text: String::new(),
             form: None,
             confirm: None,
+            viewer: None,
             upstreams: Vec::new(),
             upstream_selected: 0,
             should_quit: false,
@@ -423,11 +489,12 @@ impl App {
 
     pub fn visible_indices(&self) -> Vec<usize> {
         let needle = self.filter_text.to_lowercase();
+        let tab_kind = self.tab.kind();
         self.statuses
             .iter()
             .enumerate()
             .filter(|(_, status)| {
-                if let Some(kind) = self.kind_filter
+                if let Some(kind) = tab_kind
                     && status.kind != kind
                 {
                     return false;
@@ -454,6 +521,55 @@ impl App {
                 haystack.contains(&needle)
             })
             .map(|(index, _)| index)
+            .collect()
+    }
+
+    /// Count the registered, unregistered and repository assets in a tab.
+    pub fn tab_counts(&self, tab: Tab) -> TabCounts {
+        let mut counts = TabCounts::default();
+        for status in &self.statuses {
+            if let Some(kind) = tab.kind()
+                && status.kind != kind
+            {
+                continue;
+            }
+            if !status.registered {
+                counts.unregistered += 1;
+            } else if status.is_repo() {
+                counts.repo += 1;
+            } else if status.is_vendored() {
+                counts.vendored += 1;
+            } else {
+                counts.authored += 1;
+            }
+        }
+        counts
+    }
+
+    /// A tab label with counts, e.g. `All (3 vendored, 2 authored)`.
+    pub fn tab_label(&self, tab: Tab) -> String {
+        let counts = self.tab_counts(tab);
+        let mut label = format!(
+            "{} ({} vendored, {} authored",
+            tab.label(),
+            counts.vendored,
+            counts.authored
+        );
+        if counts.unregistered > 0 {
+            label.push_str(&format!(", {} unregistered", counts.unregistered));
+        }
+        if counts.repo > 0 {
+            label.push_str(&format!(", {} repo", counts.repo));
+        }
+        label.push(')');
+        label
+    }
+
+    /// Every tab and its label, in display order.
+    pub fn tab_labels(&self) -> Vec<(Tab, String)> {
+        Tab::ALL
+            .into_iter()
+            .map(|tab| (tab, self.tab_label(tab)))
             .collect()
     }
 
@@ -488,11 +604,23 @@ impl App {
         self.selected = if end { len.saturating_sub(1) } else { 0 };
     }
 
-    /// The kinds an "all" operation covers: the active filter, or every kind.
+    /// The kinds an "all" operation covers: the active tab, or every kind.
     fn scope(&self) -> Vec<Kind> {
-        self.kind_filter
+        self.tab
+            .kind()
             .map(|kind| vec![kind])
             .unwrap_or_else(|| Kind::ALL.to_vec())
+    }
+
+    /// Switch tabs and reset the selected row to the top of the new tab.
+    fn cycle_tab(&mut self, next: bool) {
+        self.tab = if next {
+            self.tab.next()
+        } else {
+            self.tab.previous()
+        };
+        self.selected = 0;
+        self.clamp_selection();
     }
 
     /// The kind filter for a single selected asset.
@@ -513,6 +641,7 @@ impl App {
             Mode::Confirm => self.handle_confirm(input),
             Mode::Help => self.mode = Mode::Normal,
             Mode::Upstreams => self.handle_upstreams(input),
+            Mode::Viewer => self.handle_viewer(input),
             Mode::Init => match input {
                 Input::Char('i') => self.perform_init(),
                 Input::Char('q') | Input::Esc => self.should_quit = true,
@@ -530,16 +659,7 @@ impl App {
                 self.filter.set_focused(true);
                 self.filter_text = self.filter.content();
             }
-            Input::Char('f') => {
-                self.kind_filter = match self.kind_filter {
-                    None => Some(Kind::Skill),
-                    Some(Kind::Skill) => Some(Kind::Agent),
-                    Some(Kind::Agent) => Some(Kind::Plugin),
-                    Some(Kind::Plugin) => None,
-                };
-                self.selected = 0;
-                self.clamp_selection();
-            }
+            Input::Tab => self.cycle_tab(true),
             Input::Char('r') => self.refresh(),
             Input::Char('j') | Input::Down => self.move_selection(1),
             Input::Char('k') | Input::Up => self.move_selection(-1),
@@ -547,7 +667,7 @@ impl App {
             Input::Char('G') | Input::End => self.move_to(true),
             Input::PageDown => self.move_selection(10),
             Input::PageUp => self.move_selection(-10),
-            Input::Enter => self.show_selected_detail(),
+            Input::Enter => self.open_viewer(),
             Input::Char('a') => self.open_form(FormKind::Add),
             Input::Char('n') => self.open_form(FormKind::New),
             Input::Char('o') => self.open_form(FormKind::Adopt),
@@ -607,6 +727,27 @@ impl App {
             }
             Input::Enter | Input::Char('x') => self.confirm_unlink_upstream(),
             Input::Char('r') => self.open_upstreams(),
+            _ => {}
+        }
+    }
+
+    fn handle_viewer(&mut self, input: Input) {
+        if matches!(input, Input::Esc | Input::Char('q')) {
+            self.viewer = None;
+            self.mode = Mode::Normal;
+            return;
+        }
+        let Some(viewer) = &mut self.viewer else {
+            self.mode = Mode::Normal;
+            return;
+        };
+        match input {
+            Input::Char('j') | Input::Down => viewer.scroll_by(1),
+            Input::Char('k') | Input::Up => viewer.scroll_by(-1),
+            Input::PageDown => viewer.page_by(1),
+            Input::PageUp => viewer.page_by(-1),
+            Input::Char('g') | Input::Home => viewer.to_top(),
+            Input::Char('G') | Input::End => viewer.to_bottom(),
             _ => {}
         }
     }
@@ -1230,19 +1371,13 @@ impl App {
         }
     }
 
-    fn show_selected_detail(&mut self) {
-        if let Some(status) = self.selected_status() {
-            let message = match &status.note {
-                Some(note) => format!("{}: {note}", status.label()),
-                None => format!(
-                    "{} · {} · {}",
-                    status.label(),
-                    status.source,
-                    status.behind_label()
-                ),
-            };
-            self.notice.show(NoticeLevel::Info, message);
-        }
+    fn open_viewer(&mut self) {
+        let Some(status) = self.selected_status() else {
+            self.notice.show(NoticeLevel::Warn, "no asset selected");
+            return;
+        };
+        self.viewer = Some(Viewer::open(status));
+        self.mode = Mode::Viewer;
     }
 
     fn error(&mut self, message: String) {
@@ -1256,6 +1391,36 @@ impl App {
 
     pub fn take_edit(&mut self) -> Option<PathBuf> {
         self.pending_edit.take()
+    }
+}
+
+/// A short label for an asset's origin.
+pub fn origin_label(status: &AssetStatus) -> &'static str {
+    if !status.registered {
+        "unregistered"
+    } else if status.is_repo() {
+        if status.repo_error().is_some() {
+            "faulty"
+        } else if status.repo_status().is_some() {
+            "empty"
+        } else {
+            "repo"
+        }
+    } else if status.is_vendored() {
+        "vendored"
+    } else {
+        "authored"
+    }
+}
+
+/// A short label for an asset's link state.
+pub fn link_label(link: &LinkState) -> &'static str {
+    match link {
+        LinkState::Linked => "linked",
+        LinkState::Unlinked => "unlinked",
+        LinkState::Broken => "broken",
+        LinkState::ForeignDir => "foreign directory",
+        LinkState::ForeignSymlink => "foreign symlink",
     }
 }
 
@@ -1275,7 +1440,7 @@ impl Form {
                     Field::switch("link", "link into the linkfarms", false),
                 ],
                 active: 0,
-                hint: "Tab next · Space toggles link · Enter vendor · Esc cancel",
+                hint: "Tab next · link starts off (vendor only; no link) · Space toggles · Enter vendor · Esc cancel",
             },
             FormKind::New => Self {
                 title: "New authored asset",
@@ -1463,7 +1628,7 @@ mod tests {
     }
 
     #[test]
-    fn the_kind_filter_cycles_through_every_kind() {
+    fn tab_cycles_through_all_tabs_and_filters_the_rows() {
         let dir = tempfile::tempdir().expect("tempdir");
         let paths = zipless_paths(dir.path());
         let ctx = Context::new(paths, true);
@@ -1478,16 +1643,66 @@ mod tests {
         if app.mode == Mode::Confirm {
             app.handle_key(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::NONE));
         }
+        assert_eq!(app.tab, Tab::All);
         assert_eq!(app.visible_indices().len(), 3);
-        app.handle_key(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::NONE));
-        assert_eq!(app.kind_filter, Some(Kind::Skill));
+
+        app.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        assert_eq!(app.tab, Tab::Skills);
         assert_eq!(app.visible_indices().len(), 1);
-        app.handle_key(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::NONE));
-        assert_eq!(app.kind_filter, Some(Kind::Agent));
-        app.handle_key(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::NONE));
-        assert_eq!(app.kind_filter, Some(Kind::Plugin));
-        app.handle_key(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::NONE));
-        assert_eq!(app.kind_filter, None);
+        assert_eq!(
+            app.selected_status().map(|status| status.kind),
+            Some(Kind::Skill)
+        );
+
+        app.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        assert_eq!(app.tab, Tab::Plugins);
+        assert_eq!(
+            app.selected_status().map(|status| status.kind),
+            Some(Kind::Plugin)
+        );
+
+        app.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        assert_eq!(app.tab, Tab::Agents);
+        assert_eq!(
+            app.selected_status().map(|status| status.kind),
+            Some(Kind::Agent)
+        );
+
+        app.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        assert_eq!(app.tab, Tab::All);
+        assert_eq!(app.visible_indices().len(), 3);
+    }
+
+    #[test]
+    fn switching_tabs_resets_the_selected_row() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let paths = zipless_paths(dir.path());
+        let ctx = Context::new(paths, true);
+        ops::init(&ctx, true).expect("init");
+        let mut registry = ctx.load().expect("registry");
+        ops::new_asset(&ctx, &mut registry, Kind::Skill, "alpha", "Alpha.", false).expect("a");
+        ops::new_asset(&ctx, &mut registry, Kind::Skill, "beta", "Beta.", false).expect("b");
+
+        let mut app = App::new(ctx);
+        if app.mode == Mode::Confirm {
+            app.handle_key(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::NONE));
+        }
+        app.selected = 1;
+        app.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        assert_eq!(app.selected, 0);
+    }
+
+    #[test]
+    fn the_add_form_submits_link_false_by_default() {
+        let mut form = Form::new(FormKind::Add);
+        form.fields[0].value = "owner/repo".to_string();
+
+        match form.submission().expect("submission") {
+            Submission::Add { link, .. } => assert!(!link, "default is vendor only"),
+            other => panic!("unexpected submission: {other:?}"),
+        }
+        assert_eq!(form.fields[6].label, "link");
+        assert!(!form.fields[6].is_on());
     }
 
     use ratatui::crossterm::event::{KeyCode, KeyModifiers};

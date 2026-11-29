@@ -247,30 +247,37 @@ The cache is safe to delete; it is never the source of truth.
 
 ## TUI
 
-The dashboard has one table, a detail pane, and every shortcut visible in the
-keybar:
+The dashboard has a tab bar above one table, a compact detail pane, and every
+shortcut visible in the keybar:
 
 ```
 a add   n new   u update (U all)   s sync (S all)   i install (I all)
-x uninstall   o adopt   d remove   e edit   f kind   / filter   v upstreams   ? help   q quit
+x uninstall   o adopt   d remove   e edit   Enter view   Tab tabs   / filter   v upstreams   ? help   q quit
 ```
 
-The table has a KIND column. Press `f` to cycle the kind filter through skill,
-agent, plugin and back to all. `U`, `S`, and `I` operate on the current kind
-scope. Destructive actions ask for confirmation.
+The tabs are All, Skills, Plugins and Agents, in that order. Each label counts
+vendored, authored, unregistered and repository assets; Tab cycles the tabs,
+and the active tab scopes the table and the `U`, `S` and `I` operations. All is
+the aggregate of the three kinds. The detail pane shows a three-line
+description and the essentials: origin, link state, source, version and
+upstream behind counts. Press Enter to open the selected asset in a scrollable
+viewer (`j`/`k`, arrows, Page Up/Page Down, `g`/`G`; `q` or Esc closes); `e`
+still opens the primary file in `$EDITOR`. Destructive actions ask for
+confirmation.
 
 Adding a repository returns immediately: the fetch runs in the background with a
 network meter, and a failure stays in the list as a `faulty` entry rather than
 closing the dialog with an error. The add form's link toggle starts off, so a
-new repository is vendored without flooding the linkfarms; turn it on with
-Space to link the new assets. The form also accepts a kind filter and an `as`
-id for a single discovered asset.
+new repository is vendored without flooding the linkfarms; the off state is
+labelled "vendor only; do not link". Turn it on with Space to link the new
+assets. The form also accepts a kind filter and an `as` id for a single
+discovered asset.
 
 Press `v` for the upstream overview. It lists every source repository with its
 asset and link counts across kinds. Pressing Enter unlinks every asset from the
 selected upstream, while leaving its vendored files and registry entries in
-place. Upstream checks also run in the background, and the detail pane reads the
-selected asset's metadata, origin, pin, link state and behind counts.
+place. Upstream checks also run in the background. Press Enter on an asset to
+see its pin, upstream path and managed path in the viewer.
 
 On first run, initializing the managed directory also offers to vendor
 agency-manager's own `manage-agency` skill from `sshine/agency-manager`. That
