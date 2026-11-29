@@ -7,7 +7,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.4.0"
+version = "0.5.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/sshine/agency-manager"
@@ -20,8 +20,8 @@ unused_must_use = "deny"
 unwrap_used = "deny"
 
 [workspace.dependencies]
-agency-manager-core = { version = "0.4.0", path = "crates/agency-manager-core" }
-agency-manager-tui = { version = "0.4.0", path = "crates/agency-manager-tui" }
+agency-manager-core = { version = "0.5.0", path = "crates/agency-manager-core" }
+agency-manager-tui = { version = "0.5.0", path = "crates/agency-manager-tui" }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
