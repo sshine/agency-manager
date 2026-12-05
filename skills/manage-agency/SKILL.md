@@ -3,14 +3,16 @@ name: manage-agency
 description: >-
   Manage the skills, agents and OpenCode plugins on this machine through
   agency-manager and its managed git repository at ~/.config/agency-manager/.
-  Use this skill whenever the user asks to create, edit, find, discover,
-  install, add, update, or remove a skill, an agent, or an OpenCode plugin,
-  decide where one should live, or otherwise manage these assets, even when
+  Use this skill whenever the user mentions agency-manager or agency.toml, asks
+  to create, edit, find, discover, install, link, unlink, adopt, rewire, add,
+  update or remove a skill, an agent or an OpenCode plugin, asks to inspect or
+  fix foreign, unlinked, stale or conflicting links in a linkfarm, decides
+  where an asset should live, or otherwise manages these assets, even when
   another skill such as skill-creator or find-skills is driving the main
   workflow. Prefers the managed repository over files written directly into a
   harness directory.
 metadata:
-  version: "3.0"
+  version: "3.1"
 ---
 
 # Manage agency assets
