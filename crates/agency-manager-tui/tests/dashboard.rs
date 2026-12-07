@@ -758,6 +758,61 @@ fn a_long_description_is_truncated_but_the_essentials_stay_visible() {
 }
 
 #[test]
+fn the_table_keeps_three_assets_visible_below_the_selection() {
+    let (_dir, ctx) = context("table-lookahead");
+    ops::init(&ctx, true).expect("init");
+    let mut registry = ctx.load().expect("registry");
+    ops::new_asset(
+        &ctx,
+        &mut registry,
+        Kind::Skill,
+        ops::SELF_SKILL_NAME,
+        "Mine.",
+        false,
+    )
+    .expect("self");
+    for index in 0..12 {
+        ops::new_asset(
+            &ctx,
+            &mut registry,
+            Kind::Skill,
+            &format!("asset-{index:02}"),
+            "Seeded.",
+            false,
+        )
+        .expect("asset");
+    }
+
+    let mut app = App::new(ctx);
+    let ids: Vec<String> = app
+        .visible_indices()
+        .into_iter()
+        .filter_map(|index| app.statuses.get(index).map(|status| status.id.clone()))
+        .collect();
+    assert!(ids.len() >= 8, "the list must be long enough to scroll");
+
+    let mut terminal = Terminal::new(TestBackend::new(120, 24)).expect("terminal");
+    for selected in [5, ids.len() - 4] {
+        app.selected = selected;
+        terminal
+            .draw(|frame| ui::draw(frame, &mut app))
+            .expect("draw");
+        let buffer = terminal.backend().buffer();
+        let selected_y = (0..buffer.area.height)
+            .find(|y| row_text(buffer, *y).contains('›'))
+            .expect("selected row");
+        for step in 1..=3usize {
+            let below = row_text(buffer, selected_y + step as u16);
+            let expected = &ids[selected + step];
+            assert!(
+                below.contains(expected),
+                "{step} rows below the selection should show {expected}: {below:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn enter_opens_a_scrollable_viewer_for_the_selected_asset() {
     let (_dir, ctx) = context("viewer-scroll");
     ops::init(&ctx, true).expect("init");

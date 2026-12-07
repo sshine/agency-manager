@@ -30,6 +30,9 @@ const TAB_GAP: u16 = 2;
 const DETAIL_HEIGHT: u16 = 10;
 /// How many wrapped description lines the compact detail pane shows.
 const DESCRIPTION_LINES: usize = 3;
+/// How many rows stay visible below the selected row so the next assets can
+/// be previewed before the selection reaches them.
+const TABLE_LOOKAHEAD: usize = 3;
 
 pub fn draw(frame: &mut Frame, app: &mut App) {
     let area = frame.area();
@@ -225,6 +228,21 @@ fn draw_rule(frame: &mut Frame, area: Rect, theme: Theme, title: Option<&str>) {
     frame.render_widget(Paragraph::new(Line::from(spans)), area);
 }
 
+/// The first visible row, keeping up to `lookahead` rows below the selection
+/// in view.
+///
+/// The view never scrolls past the end of the list, so the last rows fill the
+/// bottom of the viewport instead of leaving blank space below them.
+fn first_visible_row(selected: usize, rows: usize, viewport: usize, lookahead: usize) -> usize {
+    if viewport == 0 || rows <= viewport {
+        return 0;
+    }
+    let selected = selected.min(rows - 1);
+    let lookahead = lookahead.min(viewport - 1);
+    let last_visible = selected.saturating_add(1).saturating_add(lookahead);
+    last_visible.saturating_sub(viewport).min(rows - viewport)
+}
+
 fn draw_table(frame: &mut Frame, app: &App, area: Rect) {
     let visible = app.visible_indices();
     if visible.is_empty() {
@@ -265,6 +283,7 @@ fn draw_table(frame: &mut Frame, app: &App, area: Rect) {
         .filter_map(|index| app.statuses.get(*index))
         .map(|status| row_for(status, app.theme))
         .collect();
+    let row_count = rows.len();
 
     let widths = [
         Constraint::Length(7),
@@ -288,6 +307,9 @@ fn draw_table(frame: &mut Frame, app: &App, area: Rect) {
 
     let mut state = TableState::default();
     state.select(Some(app.selected));
+    // The table renders its header as one row above the rows area.
+    let viewport = area.height.saturating_sub(1) as usize;
+    *state.offset_mut() = first_visible_row(app.selected, row_count, viewport, TABLE_LOOKAHEAD);
     frame.render_stateful_widget(table, area, &mut state);
 }
 
@@ -1163,5 +1185,21 @@ mod tests {
         ];
         assert_eq!(tab_bar_height(&labels, 200), 1);
         assert_eq!(tab_bar_height(&labels, 60), 2);
+    }
+
+    #[test]
+    fn the_table_keeps_three_rows_below_the_selection_in_view() {
+        // A selection in the middle leaves three rows below it.
+        assert_eq!(first_visible_row(5, 20, 10, 3), 0);
+        assert_eq!(first_visible_row(7, 20, 10, 3), 1);
+        assert_eq!(first_visible_row(10, 20, 10, 3), 4);
+        // The view stops at the end of the list rather than leaving blank rows.
+        assert_eq!(first_visible_row(19, 20, 10, 3), 10);
+        // A short list does not scroll at all.
+        assert_eq!(first_visible_row(4, 5, 10, 3), 0);
+        // A viewport shorter than the lookahead keeps at least the selection
+        // and one row below it visible.
+        assert_eq!(first_visible_row(5, 20, 2, 3), 5);
+        assert_eq!(first_visible_row(0, 20, 0, 3), 0);
     }
 }
