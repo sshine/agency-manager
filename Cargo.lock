@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "agency-manager-cli"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "agency-manager-core",
  "agency-manager-tui",
@@ -20,7 +20,7 @@ dependencies = [
 
 [[package]]
 name = "agency-manager-core"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -36,7 +36,7 @@ dependencies = [
 
 [[package]]
 name = "agency-manager-tui"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "agency-manager-core",
  "promptui-core",
