@@ -20,10 +20,10 @@
     }:
     let
       release = {
-        version = "0.5.2";
+        version = "0.6.0";
         hashes = {
-          "x86_64-linux" = "sha256-n7sZ7IprEj5S3CRfnWmyeU/e4kKv0ixY53SgMkbFDdA=";
-          "aarch64-linux" = "sha256-dLauD3AC6MBrIGNNsUlzE+ss6jwe9S2Q/F2cge34q04=";
+          "x86_64-linux" = "sha256-J/weMEEeHPYWB85gq61QyMBhOTpQQ8pn0hzVo5bVFrk=";
+          "aarch64-linux" = "sha256-jLIAT34SUm5WMMYu24VYuwDw5aS27Cwgjz/VLBBi8qs=";
         };
       };
 
