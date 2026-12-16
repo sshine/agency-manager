@@ -13,6 +13,7 @@ use agency_manager_core::registry::Entry;
 use agency_manager_tui::app::{App, Mode, Tab};
 use agency_manager_tui::ui;
 use agency_manager_tui::viewer::Viewer;
+use promptui_core::widgets::tab_bar::TabBar;
 
 fn context(name: &str) -> (tempfile::TempDir, Context) {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -670,13 +671,21 @@ fn the_dashboard_uses_the_terminal_background_and_a_black_selected_row() {
         .expect("draw");
 
     let buffer = terminal.backend().buffer();
+    let tab_rows = tab_bar_rows(&app, buffer.area.width);
     for (index, cell) in buffer.content.iter().enumerate() {
+        let y = index as u16 / buffer.area.width;
         assert!(
-            cell.bg == ratatui::style::Color::Reset || cell.bg == ratatui::style::Color::Black,
+            tab_rows.contains(&y)
+                || cell.bg == ratatui::style::Color::Reset
+                || cell.bg == ratatui::style::Color::Black,
             "cell {index} has a panel background: {:?}",
             cell.bg
         );
     }
+    assert_eq!(
+        buffer.cell((0, tab_rows.start + 1)).expect("active bar").fg,
+        app.theme.secondary
+    );
 
     let selected_y = (0..buffer.area.height)
         .find(|y| row_text(buffer, *y).contains('›'))
@@ -696,9 +705,14 @@ fn the_dashboard_uses_the_terminal_background_and_a_black_selected_row() {
     terminal
         .draw(|frame| ui::draw(frame, &mut app))
         .expect("draw");
-    for (index, cell) in terminal.backend().buffer().content.iter().enumerate() {
+    let filter_buffer = terminal.backend().buffer();
+    let filter_tab_rows = tab_bar_rows(&app, filter_buffer.area.width);
+    for (index, cell) in filter_buffer.content.iter().enumerate() {
+        let y = index as u16 / filter_buffer.area.width;
         assert!(
-            cell.bg == ratatui::style::Color::Reset || cell.bg == ratatui::style::Color::Black,
+            filter_tab_rows.contains(&y)
+                || cell.bg == ratatui::style::Color::Reset
+                || cell.bg == ratatui::style::Color::Black,
             "filter cell {index} has a panel background: {:?}",
             cell.bg
         );
@@ -875,10 +889,15 @@ fn enter_opens_a_scrollable_viewer_for_the_selected_asset() {
         .expect("draw");
     assert!(!buffer_text(terminal.backend().buffer()).contains("THE-END-OF-THE-FILE"));
 
-    // The viewer keeps the terminal background too.
-    for (index, cell) in terminal.backend().buffer().content.iter().enumerate() {
+    // The viewer keeps the terminal background too, below the tab strip.
+    let viewer_buffer = terminal.backend().buffer();
+    let tab_rows = tab_bar_rows(&app, viewer_buffer.area.width);
+    for (index, cell) in viewer_buffer.content.iter().enumerate() {
+        let y = index as u16 / viewer_buffer.area.width;
         assert!(
-            cell.bg == ratatui::style::Color::Reset || cell.bg == ratatui::style::Color::Black,
+            tab_rows.contains(&y)
+                || cell.bg == ratatui::style::Color::Reset
+                || cell.bg == ratatui::style::Color::Black,
             "viewer cell {index} has a panel background: {:?}",
             cell.bg
         );
@@ -998,6 +1017,13 @@ fn a_repository_declaration_opens_a_message_instead_of_panicking() {
             .as_deref()
             .is_some_and(|message| message.contains("Repository declaration"))
     );
+}
+
+/// Rows occupied by the tab bar: the header is row 0, followed by the tabs.
+fn tab_bar_rows(app: &App, width: u16) -> std::ops::Range<u16> {
+    let labels = app.tab_labels();
+    let bar = TabBar::with_labels(app.theme, labels.iter().map(|(_, label)| label.clone()));
+    1..1 + bar.height(width)
 }
 
 fn row_text(buffer: &ratatui::buffer::Buffer, y: u16) -> String {

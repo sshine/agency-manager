@@ -32,10 +32,6 @@ rustPlatform.buildRustPackage {
   };
   cargoLock = {
     lockFile = ../Cargo.lock;
-    outputHashes = {
-      # promptui-core comes from a git URL, so Nix needs the checkout's hash.
-      "promptui-core-0.1.1" = "sha256-cN6spAWuMxtZIao4fkzTI4wGRZcKToBZlh8aLJHo40Q=";
-    };
   };
 
   cargoBuildFlags = [

@@ -2,6 +2,7 @@
 
 use promptui_core::theme::Theme;
 use promptui_core::widgets::scrollbar::Scrollbar;
+use promptui_core::widgets::tab_bar::TabBar;
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
@@ -24,8 +25,6 @@ use crate::viewer::Viewer;
 const HEAVY_RULE: &str = "━";
 /// Light rule used inside the viewer modal.
 const LIGHT_RULE: &str = "─";
-/// Horizontal space between tab labels.
-const TAB_GAP: u16 = 2;
 /// Height of the detail pane, including its title rule.
 const DETAIL_HEIGHT: u16 = 10;
 /// How many wrapped description lines the compact detail pane shows.
@@ -44,7 +43,11 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
 
     let filter_height = if app.mode == Mode::Filter { 1 } else { 0 };
     let tab_labels = app.tab_labels();
-    let tab_height = tab_bar_height(&tab_labels, area.width);
+    let selected_tab = Tab::ALL.iter().position(|tab| *tab == app.tab).unwrap_or(0);
+    let mut tab_bar =
+        TabBar::with_labels(app.theme, tab_labels.iter().map(|(_, label)| label.clone()));
+    tab_bar.set_selected(selected_tab);
+    let tab_height = tab_bar.height(area.width);
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
@@ -60,7 +63,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         .split(area);
 
     draw_header(frame, app, chunks[0]);
-    draw_tabs(frame, app, &tab_labels, chunks[1]);
+    frame.render_widget(&tab_bar, chunks[1]);
     if app.mode == Mode::Filter {
         app.filter.set_focused(true);
         frame.render_widget(&app.filter, chunks[2]);
@@ -151,47 +154,6 @@ fn network_meter(frame: u64, width: usize) -> String {
         meter.push(if block { '█' } else { '░' });
     }
     meter
-}
-
-/// How many rows the tab bar needs at this terminal width.
-fn tab_bar_height(labels: &[(Tab, String)], width: u16) -> u16 {
-    if width == 0 {
-        return 1;
-    }
-    let total: u16 = labels
-        .iter()
-        .map(|(_, label)| UnicodeWidthStr::width(label.as_str()) as u16)
-        .sum::<u16>()
-        + TAB_GAP * labels.len().saturating_sub(1) as u16;
-    total.div_ceil(width).clamp(1, 2)
-}
-
-fn draw_tabs(frame: &mut Frame, app: &App, labels: &[(Tab, String)], area: Rect) {
-    if area.height == 0 || area.width == 0 {
-        return;
-    }
-    let buffer = frame.buffer_mut();
-    let mut x = area.x;
-    let mut y = area.y;
-    for (tab, label) in labels {
-        let width = UnicodeWidthStr::width(label.as_str()) as u16;
-        if x > area.x && x.saturating_add(width) > area.right() {
-            x = area.x;
-            y = y.saturating_add(1);
-            if y >= area.bottom() {
-                break;
-            }
-        }
-        let style = if *tab == app.tab {
-            Style::default()
-                .fg(app.theme.primary)
-                .add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
-        } else {
-            Style::default().fg(app.theme.text_muted)
-        };
-        buffer.set_stringn(x, y, label, width as usize, style);
-        x = x.saturating_add(width).saturating_add(TAB_GAP);
-    }
 }
 
 /// Draw a full-width horizontal rule, optionally with a title in the rule.
@@ -1177,14 +1139,16 @@ mod tests {
 
     #[test]
     fn tab_bar_height_grows_for_narrow_terminals() {
-        let labels = vec![
-            (Tab::All, "All (10 vendored, 10 authored)".to_string()),
-            (Tab::Skills, "Skills (5 vendored, 5 authored)".to_string()),
-            (Tab::Plugins, "Plugins (5 vendored, 5 authored)".to_string()),
-            (Tab::Agents, "Agents (0 vendored, 0 authored)".to_string()),
+        let labels = [
+            "All (10 vendored, 10 authored)".to_string(),
+            "Skills (5 vendored, 5 authored)".to_string(),
+            "Plugins (5 vendored, 5 authored)".to_string(),
+            "Agents (0 vendored, 0 authored)".to_string(),
         ];
-        assert_eq!(tab_bar_height(&labels, 200), 1);
-        assert_eq!(tab_bar_height(&labels, 60), 2);
+        let bar = TabBar::with_labels(Theme::default(), labels);
+        assert_eq!(bar.height(200), 3);
+        assert!(bar.height(60) > 3);
+        assert_eq!(bar.height(60) % 3, 0);
     }
 
     #[test]

@@ -37,8 +37,8 @@ url = "2"
 clap = { version = "4", features = ["derive"] }
 clap_complete = "4.5"
 
-promptui-core = { git = "https://github.com/sshine/promptui", rev = "90781cdd104e66a543af43ce1af897e9038886b3" }
-ratatui = "0.29"
+promptui-core = "0.5.0"
+ratatui = "0.30"
 unicode-width = "0.2"
 
 assert_cmd = "2"

@@ -40,8 +40,7 @@ readme-check:
 lock-check:
     cargo metadata --locked --format-version 1 > /dev/null
 
-# The CLI depends on promptui through a git URL, so only the dependency-free core
-# crate is a candidate for crates.io packaging.
+# Only the dependency-free core crate is a candidate for crates.io packaging.
 package-check:
     cargo package --locked -p agency-manager-core --no-verify
 
